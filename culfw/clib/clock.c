@@ -223,8 +223,10 @@ Minute_Task(void)
     LED_TOGGLE();
 #endif
 
+#ifndef NO_CREDITS
   if (credit_10ms < MAX_CREDIT) // 10ms/1s == 1% -> allowed talk-time without CD
     credit_10ms += 1;
+#endif
 
 #ifdef HAS_ONEWIRE
   // if HMS Emulation is on, check the HMS timer

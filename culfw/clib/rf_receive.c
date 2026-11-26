@@ -141,7 +141,11 @@ tx_init(void)
 #endif
 #endif
 
+#ifdef NO_CREDITS
+  credit_10ms = MAX_CREDIT;
+#else
   credit_10ms = MAX_CREDIT/2;
+#endif
 
   for(int i = 1; i < RCV_BUCKETS; i ++)
     bucket_array[CC_INSTANCE][i].state = STATE_RESET;

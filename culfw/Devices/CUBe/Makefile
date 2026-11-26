@@ -48,6 +48,11 @@ OPTFLAGS = -Os -fno-isolate-erroneous-paths-dereference
 DEBUGFLAGS = -DTRACE_LEVEL=4 -DDBGU_UNIT_IN
 CFLAGS = -Wall -Wno-strict-aliasing -Wno-unused-but-set-variable -mlong-calls -ffunction-sections -std=c99 -Dflash -D$(OUTPUT) -D$(DEVICE_ID) $(DEBUGFLAGS) -g $(GENDEPFLAGS)
 
+NO_CREDITS ?= 1
+ifeq ($(NO_CREDITS),1)
+CFLAGS += -DNO_CREDITS
+endif
+
 include ../modern-gcc.mk
 
 INC = -I. -I../.. -I../../at91lib -I../../at91lib/usb -I../../clib -I../../at91lib/avr -I../../avr-uip/uip -I../../avr-uip -I$(INCLUDEPATH)
