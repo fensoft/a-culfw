@@ -1,5 +1,6 @@
 #include "board.h"
 #include <stdint.h>
+#include "delay.h"
 
 void spi_init(void) {
   AT91C_BASE_PMC->PMC_PCER = (1 << AT91C_ID_SPI0);
@@ -23,4 +24,14 @@ uint8_t spi_send(uint8_t data) {
   AT91C_BASE_SPI0->SPI_TDR = data;
   while ((AT91C_BASE_SPI0->SPI_SR & AT91C_SPI_RDRF) == 0);
   return AT91C_BASE_SPI0->SPI_RDR & 0xFF;
+}
+
+uint8_t spi_wait_SO_low(void) {
+  uint8_t timeout = 0xff;
+  while (timeout--) {
+    my_delay_us(5);
+    if (!(AT91C_BASE_PIOA->PIO_PDSR & SPI_MISO))
+      return timeout;
+  }
+  return 0;
 }

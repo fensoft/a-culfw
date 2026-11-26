@@ -49,8 +49,28 @@ void hw_autodetect(void) {
 
   for (CC1101.instance = 0; CC1101.instance < HAS_MULTI_CC; CC1101.instance++) {
     hal_CC_GDO_init(CC1101.instance,INIT_MODE_IN_CS_IN);
+
+    CC1100_DEASSERT;                           // Toggle chip select signal
+    my_delay_us(30);
+    CC1100_ASSERT;
+#ifdef SAM7
+    my_delay_us(10);
+    CC1100_DEASSERT;
+    my_delay_us(30);
+    CC1100_ASSERT;
+    spi_wait_SO_low();
+    ccStrobe(CC1100_SRES);
+    CC1100_ASSERT;
+    spi_wait_SO_low();
+    CC1100_DEASSERT;
+#else
+    my_delay_us(30);
+    CC1100_DEASSERT;
+    my_delay_us(45);
+
     ccStrobe( CC1100_SRES );                   // Send SRES command
     my_delay_us(100);
+#endif
   }
 
   for (CC1101.instance = 0; CC1101.instance < HAS_MULTI_CC; CC1101.instance++) {

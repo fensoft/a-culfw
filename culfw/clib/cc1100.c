@@ -288,12 +288,26 @@ ccInitChip(uint8_t *cfg)
   CC1100_DEASSERT;                           // Toggle chip select signal
   my_delay_us(30);
   CC1100_ASSERT;
+#ifdef SAM7
+  my_delay_us(10);
+#else
   my_delay_us(30);
+#endif
   CC1100_DEASSERT;
+#ifdef SAM7
+  my_delay_us(30);
+  CC1100_ASSERT;
+  spi_wait_SO_low();
+  ccStrobe(CC1100_SRES);
+  CC1100_ASSERT;
+  spi_wait_SO_low();
+  CC1100_DEASSERT;
+#else
   my_delay_us(45);
 
   ccStrobe( CC1100_SRES );                   // Send SRES command
   my_delay_us(100);
+#endif
 
   uint8_t fsctrl0 = erb(cfg+CC1100_FSCTRL0);
   CC1100_ASSERT;                             // load configuration
