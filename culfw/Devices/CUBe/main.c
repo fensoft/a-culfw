@@ -461,7 +461,9 @@ int main(void)
   LED3_OFF();
 
   spi_init();
+#if defined(HAS_FHT_80b) || defined(HAS_FHT_8v)
   fht_init();
+#endif
 
   #ifdef HAS_ETHERNET
   ethernet_init();
@@ -497,7 +499,9 @@ int main(void)
 
   wdt_enable(WDTO_2S);
 
+#ifdef HAS_FASTRF
   fastrf_on=0;
+#endif
 
   display_channel = DISPLAY_USB;
 
