@@ -365,7 +365,9 @@ prepare_boot(char *in)
 	if(bl)
 		*ram = 0xaa;		// Next reboot we'd like to jump to the bootloader.
 
+#ifdef HAS_USB
 	USBD_Disconnect();
+#endif
 	my_delay_ms(250);
 	my_delay_ms(250);
 	my_delay_ms(250);

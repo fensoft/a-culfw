@@ -485,9 +485,11 @@ int main(void)
   }
   #endif
 
+#ifdef HAS_USB
   TRACE_INFO("init USB\n\r");
   CDCDSerialDriver_Initialize();
   USBD_Connect();
+#endif
 
   #ifdef HAS_UART
   uart_init(UART_BAUD_RATE);
@@ -512,7 +514,9 @@ int main(void)
   // Main loop
   while (1) {
 
+#ifdef HAS_USB
     CDC_Task();
+#endif
     #ifdef HAS_UART
     if(!USB_IsConnected)
       uart_task();
@@ -567,6 +571,7 @@ int main(void)
       x=DBGU_GetChar();
       switch(x) {
 
+#ifdef HAS_USB
       case 'd':
         puts("USB disconnect\n\r");
         USBD_Disconnect();
@@ -576,6 +581,7 @@ int main(void)
         USBD_Connect();
         puts("USB Connect\n\r");
         break;
+#endif
       case 'r':
         //Configure Reset Controller
         AT91C_BASE_RSTC->RSTC_RMR=AT91C_RSTC_URSTEN | 0xa5<<24;
@@ -587,7 +593,9 @@ int main(void)
 
         break;
       case 'S':
+#ifdef HAS_USB
         USBD_Disconnect();
+#endif
 
         my_delay_ms(250);
         my_delay_ms(250);
@@ -603,6 +611,7 @@ int main(void)
     }
 #endif
 
+#ifdef HAS_USB
     if (USBD_GetState() == USBD_STATE_CONFIGURED) {
       if( USBState == STATE_IDLE ) {
         CDCDSerialDriver_Read(usbBuffer,
@@ -621,6 +630,7 @@ int main(void)
       TRACE_INFO("resume !\n\r");
       USBState = STATE_IDLE;
     }
+#endif
 
   }
 }
