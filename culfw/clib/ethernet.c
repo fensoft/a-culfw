@@ -16,6 +16,9 @@
 #include "stringfunc.h"
 #include "timer.h"
 #include "uip_arp.h"
+#ifdef HAS_MQTT
+#include "mqtt.h"
+#endif
 
 #ifdef ARM
 #include <avr/eeprom.h>
@@ -60,6 +63,9 @@ ethernet_init(void)
 
   uip_setethaddr(mac);
   uip_init();
+#ifdef HAS_MQTT
+  mqtt_init();
+#endif
   ntp_conn = 0;
 
   // setup two periodic timers
@@ -211,6 +217,10 @@ dumppkt(void)
 void
 Ethernet_Task(void) {
 
+#ifdef HAS_MQTT
+     mqtt_task();
+#endif
+
      ethernet_process();
      
      if(timer_expired(&periodic_timer)) {
@@ -318,6 +328,12 @@ set_eeprom_addr()
 void
 tcp_appcall()
 {
+#ifdef HAS_MQTT
+  if(mqtt_owns_connection(uip_conn)) {
+    mqtt_appcall();
+    return;
+  }
+#endif
   if(uip_conn->lport == tcplink_port)
     tcplink_appcall();
 }

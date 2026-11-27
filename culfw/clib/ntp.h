@@ -52,6 +52,7 @@ void ntp_sec2tm(ntp_time_t sec, tm_t *t);
 ntp_time_t ntp_tm2sec(tm_t *t);
 
 extern ntp_time_t   ntp_sec;
+extern uint8_t ntp_synchronized;
 extern uint8_t  ntp_hsec;
 extern  int8_t  ntp_gmtoff;
 extern struct uip_udp_conn *ntp_conn;

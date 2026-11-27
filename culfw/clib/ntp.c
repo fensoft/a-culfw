@@ -14,6 +14,7 @@
 // Time of last sync.
 ntp_time_t        ntp_sec = 3461476149U; // 2009-09-09 09:09:09 (GMT)
 uint8_t       ntp_hsec;
+uint8_t       ntp_synchronized;
  int8_t       ntp_gmtoff;
 struct uip_udp_conn *ntp_conn = 0;
 
@@ -66,14 +67,17 @@ ntp_sendpacket()
 void
 ntp_digestpacket()
 {
-  if(uip_len < sizeof(ntp_packet_t))
+  if(uip_datalen() < sizeof(ntp_packet_t))
     return;
   ntp_packet_t *p = (ntp_packet_t*)uip_appdata;
+  if ((p->li_vn_mode & 7) != 4 || (p->li_vn_mode >> 6) == 3 ||
+      !p->stratum || p->stratum > 15) return;
   uint8_t *f = (uint8_t *)&ntp_sec;
   f[0] = p->tx_ts.u8[3];
   f[1] = p->tx_ts.u8[2];
   f[2] = p->tx_ts.u8[1];
   f[3] = p->tx_ts.u8[0];
+  ntp_synchronized = 1;
   ntp_hsec = (uint16_t)(p->tx_ts.u8[4]*125)/256;
   if(eth_debug) {
     DC('n'); DC('r'); ntp_func(0);
@@ -194,6 +198,7 @@ ntp_func(char *in)
     t.tm_min  = bcd2dec(hb[4]);
     t.tm_sec  = bcd2dec(hb[5]);
     ntp_sec = ntp_tm2sec(&t);
+    ntp_synchronized = 1;
 
   }
 }

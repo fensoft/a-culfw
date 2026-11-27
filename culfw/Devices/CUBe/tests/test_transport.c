@@ -1,0 +1,121 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "../../../clib/mqtt_settings.c"
+#include "../../../clib/mqtt.c"
+
+volatile uint32_t ticks;
+struct uip_conn socket = { .mss=1000 }, *uip_conn = &socket;
+struct test_ethaddr uip_ethaddr = { {0,1,2,3,4,5} };
+uint16_t uip_hostaddr[2] = {1,1}, input_len;
+void *uip_appdata;
+unsigned int events;
+static uint8_t sent[1600];
+static uint16_t sent_len;
+static int aborted, connects, messages;
+static char last_topic[128], last_payload[96];
+static uint8_t storage[2][MQTT_SETTINGS_BYTES];
+uint8_t mqtt_settings_read(uint8_t b,uint8_t *data,uint16_t size) { memcpy(data,storage[b],size); return 1; }
+uint8_t mqtt_settings_write(uint8_t b,const uint8_t *data,uint16_t size) { memcpy(storage[b],data,size); return 1; }
+static int contains(const uint8_t *p, size_t n, const char *s)
+{
+  size_t i, len=strlen(s);
+  for(i=0;i+len<=n;++i) if(!memcmp(p+i,s,len)) return 1;
+  return 0;
+}
+struct uip_conn *uip_connect(uip_ipaddr_t *ip, uint16_t port)
+{
+  assert((*ip)[0] == 0xa8c0 && port == HTONS(1883));
+  return &socket;
+}
+void uip_send(const void *p, uint16_t n) { assert(n <= socket.mss); memcpy(sent,p,n); sent_len=n; }
+void uip_abort(void) { ++aborted; }
+void max_mqtt_connected(void) { ++connects; }
+void max_mqtt_message(const char *t, const char *p)
+{
+  ++messages; strcpy(last_topic,t); strcpy(last_payload,p);
+}
+static void event(unsigned int flags, const void *p, uint16_t len)
+{
+  events=flags; input_len=len; uip_appdata=(void *)p; sent_len=0; mqtt_appcall();
+}
+static void start(void)
+{
+  uint8_t connack[]={0x20,2,0,0}, suback[]={0x90,7,0,1,0,0,0,0,0};
+  mqtt_init(); mqtt_task(); assert(mqtt_owns_connection(&socket));
+  event(CONNECTED,0,0);
+  assert(sent[0]==0x10 && sent[9]==0xe6); /* username/password + clean session + retained will */
+  assert(contains(sent,sent_len,"offline"));
+  event(ACKED,0,0);
+  event(NEWDATA,connack,1); assert(!sent_len);
+  event(NEWDATA,connack+1,3); assert(sent[0]==0x82);
+#ifdef HAS_MQTT_HA
+  assert(contains(sent,sent_len,"homeassistant/status"));
+#else
+  assert(!contains(sent,sent_len,"homeassistant/status"));
+#endif
+  event(ACKED,0,0); assert(!sent_len); /* no duplicate SUBSCRIBE before SUBACK */
+  event(NEWDATA,suback,sizeof(suback)); assert(mqtt_online());
+}
+static uint16_t publication(uint8_t *p, uint8_t flags, const char *name, const char *value)
+{
+  size_t n=strlen(name), v=strlen(value), body=n+v+2;
+  uint16_t pos=0;
+  p[pos++]=0x30|flags;
+  do { p[pos++]=(body%128)|(body>=128?128:0); body/=128; } while(body);
+  p[pos++]=n>>8; p[pos++]=n;
+  memcpy(p+pos,name,n); pos+=n; memcpy(p+pos,value,v); return pos+v;
+}
+int main(void)
+{
+  uint8_t buffer[2400], copy[1600]; uint16_t len, first;
+  char payload[1300], large[1600];
+  memset(storage,255,sizeof(storage));mqtt_settings_init();
+  assert(mqtt_settings_stage("ip","192.168.1.10") && mqtt_settings_stage("user","test") && mqtt_settings_stage("pass","secret"));
+  assert(mqtt_settings_save());
+  start(); assert(connects==1);
+  len=publication(buffer,0,"max/ABCDEF/set","21.5");
+  event(NEWDATA,buffer,3); assert(!messages);
+  event(NEWDATA,buffer+3,len-3); assert(messages==1 && !strcmp(last_payload,"21.5"));
+  assert(!strcmp(last_topic,"max/ABCDEF/set"));
+  first=publication(buffer,0,"max/ABCDEF/mode/set","auto");
+  len=publication(buffer+first,0,"max/ABCDEF/preset/set","boost");
+  event(NEWDATA,buffer,first+len); assert(messages==3);
+  len=publication(buffer,1,"max/ABCDEF/set","30");
+  event(NEWDATA,buffer,len); assert(messages==3); /* retained command is ignored */
+  memset(large,'X',sizeof(large)-1); large[sizeof(large)-1]=0;
+  first=publication(buffer,0,"max/ABCDEF/set",large);
+  len=publication(buffer+first,0,"max/ABCDEF/set","20");
+  event(NEWDATA,buffer,first+len); assert(messages==4); /* drain and realign */
+  memset(payload,'x',sizeof(payload)-1); payload[sizeof(payload)-1]=0;
+  assert(mqtt_publish("test/state",payload));
+  assert(!mqtt_publish("test/state","busy"));
+  event(0,0,0); assert(sent_len==1000); memcpy(copy,sent,sent_len);
+  event(REXMIT,0,0); assert(sent_len==1000 && !memcmp(sent,copy,sent_len));
+  event(ACKED,0,0); assert(sent_len>0 && sent_len<1000);
+  event(ACKED,0,0); assert(!tx_len);
+  ticks+=125*21; event(0,0,0); assert(sent_len==2 && sent[0]==0xc0);
+  event(ACKED,0,0);
+  buffer[0]=0xd0; buffer[1]=0;
+  event(NEWDATA,buffer,2); assert(!ping_pending);
+  ticks+=125*21; event(0,0,0); event(ACKED,0,0);
+  ticks+=125*11; event(0,0,0); assert(aborted==1 && !mqtt_online());
+  ticks+=125*5; mqtt_task(); assert(connection);
+  event(CONNECTED,0,0); event(ACKED,0,0);
+  { uint8_t denied[]={0x20,2,0,5}; event(NEWDATA,denied,4); }
+  assert(aborted==2 && !mqtt_online());
+  /* Excessive remaining-length fields must abort rather than overflow. */
+  start();
+  { uint8_t invalid[]={0x30,0xff,0xff,0xff,0xff}; event(NEWDATA,invalid,5); }
+  assert(aborted==3);
+  start();
+  len=publication(buffer,1,"max/bridge/devices/ABCDEF","snapshot");
+  event(NEWDATA,buffer,len);
+  assert(!strcmp(last_topic,"max/bridge/devices/ABCDEF") && !strcmp(last_payload,"snapshot"));
+  mqtt_reconfigure();event(0,0,0);assert(aborted==4 && !connection);
+  mqtt_task();assert(connection); /* reconnect without rebooting the Cube */
+  assert(mqtt_settings_stage("ip","0.0.0.0") && mqtt_settings_save());
+  mqtt_reconfigure();mqtt_task();assert(!connection); /* also handles a pending TCP SYN */
+  puts("transport OK");
+  return 0;
+}

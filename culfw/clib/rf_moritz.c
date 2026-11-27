@@ -17,6 +17,9 @@
 #include "rf_send.h"                    // for credit_10ms
 #include "multi_CC.h"
 #include "rf_mode.h"
+#ifdef HAS_MQTT
+#include "max_mqtt.h"
+#endif
 
 #ifdef USE_HAL
 #include "hal.h"
@@ -212,6 +215,9 @@ rf_moritz_task(void)
     CC1100_DEASSERT;
 
     moritz_handleAutoAck(enc);
+#ifdef HAS_MQTT
+    max_mqtt_receive(enc, rssi);
+#endif
 
     MULTICC_PREFIX();
 

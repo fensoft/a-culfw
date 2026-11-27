@@ -1,5 +1,26 @@
 # a-culfw for PlatformIO
 
+## Automated builds and GitHub releases
+
+[The GitHub Actions workflow](.github/workflows/build_firmware.yml) builds on
+pushes, pull requests, and manual runs. It builds all seven concrete PlatformIO
+environments and the `all` variants of every device Makefile, plus the AirLinked
+devices, Gardenabodenfeuchtesensor release build, and ARM bootloaders. Each Make
+build uses an isolated checkout. Experimental CPM examples and separately shipped
+AVR bootloaders are excluded.
+
+CUBe is compiled twice: the regular `CUBE_BL.bin` / `CUBEx4_BL.bin` images use
+`NO_CREDITS=0`, while `cube_nocredit.bin` / `cubex4_nocredit.bin` use
+`NO_CREDITS=1`. The latter disable the firmware's radio transmit credit checks.
+These options are explicit in CI and do not change the local Makefile default.
+
+Every build uploads its newly compiled images as workflow artifacts. Pushing a
+tag, for example `git tag v1.26.09` followed by `git push origin v1.26.09`,
+publishes a GitHub Release only after all builds succeed. Download
+`a-culfw-firmware.zip` for all images, documentation, and `SHA256SUMS`.
+Make images retain their device paths; PlatformIO images are under `platformio/`.
+Rerunning a tag build replaces the release assets. No extra secret is required.
+
 This repository contains a port of the well-known *a-culfw* (alternative firmware for CUL devices) to the **PlatformIO** build system.
 
 Bug reports and questions about this version go here: [Issues](https://github.com/tostmann/a-culfw/issues) for problems, [Discussions](https://github.com/tostmann/a-culfw/discussions) for questions and ideas.

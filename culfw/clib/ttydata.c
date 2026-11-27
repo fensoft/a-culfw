@@ -1,5 +1,6 @@
 #include <avr/pgmspace.h>               // for PSTR, PROGMEM, __LPM, etc
 #include <stdint.h>                     // for uint8_t
+#include <string.h>
 
 #include "board.h"                      // for TTY_BUFSIZE
 #include "display.h"                    // for display_channel, DC, DS_P, etc
@@ -88,7 +89,15 @@ analyze_ttydata(uint8_t channel)
 #endif
 
       cmdbuf[cmdlen] = 0;
+#ifdef HAS_MQTT
+      if (!strncmp(cmdbuf, "qm", 2)) {
+        TRACE_DEBUG("TTYDATA MQTT settings command (redacted)\n\r");
+      } else {
+        TRACE_DEBUG("TTYDATA received: %s\n\r", cmdbuf);
+      }
+#else
       TRACE_DEBUG("TTYDATA received: %s\n\r", cmdbuf);
+#endif
       if(!callfn(cmdbuf)) {
         DS_P(PSTR("? ("));
         display_string(cmdbuf);

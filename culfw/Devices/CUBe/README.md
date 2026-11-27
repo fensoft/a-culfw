@@ -1,39 +1,43 @@
-# Firmware für den MAX! Cube
+ï»¿# Firmware for the MAX! Cube
 
 
-## benötigte Tools
+## Required tools
 
 SAM-BA 2.xx: https://www.microchip.com/DevelopmentTools/ProductDetails/PartNO/Atmel%20SAM-BA%20In-system%20Programmer
 a-culfw: https://www.mediafire.com/folder/iuf7lue8r578c/a-culfw
 
-## Bootloader flashen
+## Flashing the bootloader
 
-- Die Pins J1 auf dem Cube verbinden und die USB Verbindung kurz ein- und wieder ausstecken um die vorhandene Firmware zu löschen und den Flashspeicher zu entsperren.
+- Short the J1 pins on the Cube, then briefly connect and disconnect the USB cable to erase the existing firmware and unlock the flash memory.
 
-**Achtung:** Die original Firmware ist danach weg und kann auch nicht wiederhergestellt werden, da keine unverschlüsselte Version davon verfügbar ist!
-   
-- Verbindung  J1 lösen und USB Kabel wieder Verbinden.
-- Unter Windows erscheint im Gerätemanager ein neuer COM Port.
-- SAM-BA als Administrator ausführen.
-- Den neuen COM Port unter "Select the connection" auswählen.
-- Unter "Select your Board" at91sam7x256-ek bzw. at91sam7x512-ek auswählen (je nach verbauten µC).
-- Auf Connect Drücken.
-- Registerkarte Flash auswählen.
-- Unter "Send File Name" die Datei bootloader_CUBE.bin auswählen.
-- Auf Send File drücken. 
-- Die folgende Frage, ob das Flash gelockt werden soll, mit nein beantworten.
-- Im Feld Scripts „Boot from Flash (GPNVM2)“ auswählen.
-- Auf Execute drücken.
-- SAM-BA schließen und USB Kabel lösen. 
+**Warning:** This erases the original firmware permanently. It cannot be restored because no unencrypted version is available!
 
-Alternative für SAM-BA unter Linux: https://forum.fhem.de/index.php/topic,38404.msg378455.html#msg378455
+- Remove the short across J1 and reconnect the USB cable.
+- On Windows, a new COM port appears in Device Manager.
+- Run SAM-BA as administrator.
+- Select the new COM port under "Select the connection".
+- Under "Select your Board", select at91sam7x256-ek or at91sam7x512-ek, depending on the installed microcontroller.
+- Click Connect.
+- Select the Flash tab.
+- Under "Send File Name", select bootloader_CUBE.bin.
+- Click Send File.
+- When asked whether to lock the flash memory, select No.
+- In the Scripts field, select "Boot from Flash (GPNVM2)".
+- Click Execute.
+- Close SAM-BA and disconnect the USB cable.
 
-## a-culfw flashen
+Alternative to SAM-BA on Linux: https://forum.fhem.de/index.php/topic,38404.msg378455.html#msg378455
 
-- Zur aktivierung des Bootloaders den Knopfes an der Unterseite des Cubes drücken.
-- USB Kabel verbinden.
-- Knopf loslassen.
-- Falls bereits die a-culfw auf dem Cube installiert ist kann der Bootloader auch in einer Terminalverbindung mit dem Kommando „B01“ aktiviert werden.
-- Bei aktivierten Bootloader blink D1 vier mal pro Sekunde.
-- Die Datei CUBE_BL.bin auf das vom Bootloader bereitgestellte USB-Laufwerk kopieren.
-- Nach erfolgreicher Übetragung startet der Cube neu und D1 blinkt im Sekundentakt.
+## Flashing a-culfw
+
+- To activate the bootloader, press and hold the button on the underside of the Cube.
+- Connect the USB cable.
+- Release the button.
+- If a-culfw is already installed on the Cube, the bootloader can also be activated through a terminal connection using the "B01" command.
+- When the bootloader is active, D1 flashes four times per second.
+- Copy CUBE_BL.bin to the USB drive provided by the bootloader.
+- After a successful transfer, the Cube restarts and D1 flashes once per second.
+
+## MQTT / Home Assistant
+
+Native MQTT without TLS and Home Assistant discovery: [configuration and usage](MQTT.md).

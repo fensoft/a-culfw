@@ -1,19 +1,17 @@
-name: Build Firmware
+name: Build and release firmware
 
-# Build on pushes to master/main and on pull requests against them.
 on:
   push:
-    branches: [ "master", "main" ]
+    branches: ['**']
+    tags: ['*']
   pull_request:
-    branches: [ "master", "main" ]
+  workflow_dispatch:
 
-# Both jobs run on a fixed image: the make-devices job compiles with the apt
-# toolchains of the runner (Ubuntu 26.04: avr-gcc 14.3, arm-none-eabi-gcc
-# 14.2), and a silent change of ubuntu-latest would change the compiler under
-# images whose flash is nearly full. The actions are on their Node 24 majors;
-# GitHub forced the Node 20 ones onto Node 24 with a deprecation warning.
+permissions:
+  contents: read
+
 jobs:
-  build:
+  platformio:
     runs-on: ubuntu-26.04
 
     steps:
@@ -38,57 +36,160 @@ jobs:
       - name: Install PlatformIO
         run: pip install -U platformio
 
-      # CUL_V3 and CUL_V3_DUDETTE are the images this repository ships (default_envs).
-      - name: Build CUL_V3 and CUL_V3_DUDETTE
+      - name: Build every concrete PlatformIO environment
         run: |
+          rm -f binaries/*.hex binaries/*.bin binaries/manifest.json
           cd culfw
-          pio run -e CUL_V3 -e CUL_V3_DUDETTE
+          pio run -e CUL_V3 -e CUL_V3_DUDETTE -e CUL_V3_SBU \
+            -e nanoCUL868 -e nanoCUL433 \
+            -e MapleCUNx4_W5100_BL -e MapleCUNx4_W5500_BL
 
       # collect_binaries.py copies the built images into binaries/ and writes
       # manifest.json.
+      - name: Stage PlatformIO firmware
+        run: |
+          mkdir -p firmware/platformio
+          cp binaries/* firmware/platformio/
+
       - name: Upload firmware
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
-          name: a-culfw-${{ github.run_number }}
-          path: |
-            binaries/CUL_V3.hex
-            binaries/CUL_V3_DUDETTE.hex
-            binaries/manifest.json
+          name: firmware-platformio
+          path: firmware/
           if-no-files-found: error
 
-  # The PlatformIO job above builds the shipped images only. Everything else in
-  # culfw/Devices/ is built only by its own makefile, and nothing checked those
-  # for years — long enough for CUNO to end up 300 bytes over its RAM without
-  # anyone noticing. This job compiles them on every push; nothing it builds
-  # is uploaded.
-  #
-  # Covers the ARM devices CUBe and CUL-HM-CFG too. MapleCUN is skipped: no
-  # images are built for it.
   make-devices:
+    name: Build ${{ matrix.variant || matrix.device }}
     runs-on: ubuntu-26.04
-
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each device gets a fresh checkout: makefiles share object paths and
+        # must never build different boards concurrently in the same tree.
+        device:
+          - AirLinked/PWMBOX
+          - AirLinked/RGBBOX
+          - AirLinked/UVCBOX
+          - CCD
+          - COC
+          - CPM-BS
+          - CPM-Gardenabodenfeuchtesensor/Release
+          - CSM
+          - CSM_RADINO
+          - CUBe
+          - CUBe/bootloader
+          - CUL
+          - CUL-Arduino
+          - CUL-HM-CFG
+          - CUL-HM-CFG/bootloader
+          - CUL-ProMicro
+          - CUN
+          - CUNO
+          - CUNO2
+          - CUR
+          - ESP32CUL
+          - I2CCUL
+          - MapleCUN
+          - megaCUL
+          - miniCUL
+          - nanoCUL
+          - PIGATOR
+          - RFbee
+          - rpiaddon
+          - SCC
+          - SHC
+          - SHC2
+          - TuxRadio
+          - TuxRadio2
+          - zCSM
+        include:
+          - device: cube_nocredit
+            variant: cube_nocredit
+            no_credits: 1
+    env:
+      DEVICE: ${{ matrix.device == 'cube_nocredit' && 'CUBe' || matrix.device }}
+      VARIANT: ${{ matrix.variant }}
+      NO_CREDITS: ${{ matrix.no_credits || 0 }}
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-      - name: Install toolchains
+      - name: Install AVR and ARM toolchains
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-avr avr-libc gcc-arm-none-eabi
-          avr-gcc --version | head -1
-          arm-none-eabi-gcc --version | head -1
+          sudo apt-get install --no-install-recommends -y \
+            make bc gcc-avr binutils-avr avr-libc \
+            gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
+          avr-gcc --version
+          arm-none-eabi-gcc --version
 
-      - name: Build every device from its makefile
+      - name: Set build metadata
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
         run: |
-          cd culfw/Devices
-          fail=""
-          for d in */; do
-            n="${d%/}"
-            [ "$n" = "MapleCUN" ] && continue
-            [ -f "$n/makefile" ] || [ -f "$n/Makefile" ] || continue
-            echo "::group::$n"
-            if ( cd "$n" && make all ); then echo "$n OK"; else echo "$n FAILED"; fail="$fail $n"; fi
-            echo "::endgroup::"
-          done
-          if [ -n "$fail" ]; then echo "failed:$fail"; exit 1; fi
-          echo "all devices built"
+          sed -i "s/^#define BUILD_DATE.*/#define BUILD_DATE \"$(date -u +'%Y-%m-%d_%H-%M-%S')\"/" culfw/version.h
+          sed -i "s/^#define BUILD_NUMBER.*/#define BUILD_NUMBER \"$BUILD_NUMBER\"/" culfw/version.h
+
+      - name: Build all device variants
+        run: |
+          # Remove shipped binaries in this CI checkout so only newly built
+          # images can enter the release. Never invoke programming targets.
+          find culfw/Devices -type f \( -name '*.hex' -o -name '*.bin' \) -delete
+          make -C "culfw/Devices/$DEVICE" ARMBASE=/usr/lib NO_CREDITS="$NO_CREDITS" all
+
+      - name: Collect firmware
+        id: collect
+        run: |
+          mkdir -p firmware
+          # ARM bootloader makefiles write their .bin into the parent folder.
+          find culfw/Devices -type f \( -name '*.hex' -o -name '*.bin' \) \
+            -exec cp --parents '{}' firmware/ \;
+          test -n "$(find firmware -type f -print -quit)"
+          if [ "$VARIANT" = cube_nocredit ]; then
+            mv firmware/culfw/Devices/CUBe/CUBE_BL.bin firmware/culfw/Devices/CUBe/cube_nocredit.bin
+            mv firmware/culfw/Devices/CUBe/CUBEx4_BL.bin firmware/culfw/Devices/CUBe/cubex4_nocredit.bin
+          fi
+          artifact="${VARIANT:-${DEVICE//\//-}}"
+          echo "artifact=firmware-$artifact" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.collect.outputs.artifact }}
+          path: firmware/
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [platformio, make-devices]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    concurrency:
+      group: firmware-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: firmware-*
+          merge-multiple: true
+          path: firmware
+
+      - name: Package firmware and checksums
+        run: |
+          cp README.md CHANGELOG LICENSE firmware/
+          cd firmware
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          zip -r ../a-culfw-firmware.zip .
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --verify-tag --generate-notes
+          fi
+          gh release upload "$RELEASE_TAG" a-culfw-firmware.zip firmware/SHA256SUMS --clobber

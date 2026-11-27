@@ -3,6 +3,10 @@
 #include <dbgu/dbgu.h>
 #include <utility/trace.h>
 #include <board.h>
+#ifdef HAS_MQTT
+#include <string.h>
+#include "mqtt_settings.h"
+#endif
 
 #ifdef HM_CFG
 #undef USE_DATAFLASH
@@ -703,4 +707,62 @@ void dump_flash(void) {
 
 
 }
+
+#ifdef HAS_MQTT
+/* Identity recovery diagnostic: bounded reads, no erase/program path. */
+uint8_t flash_read_only(uint32_t offset, uint8_t security, uint8_t data[32])
+{
+#ifdef USE_DATAFLASH
+  uint32_t limit;
+  if (!at45.pDesc) return 0;
+  limit = security ? 128 : AT45_PageNumber(&at45) * AT45_PageSize(&at45);
+  if (limit < 32 || offset > limit - 32) return 0;
+  if (security) AT45_Read_Security(&at45, data, 32, offset);
+  else AT45_Read(&at45, data, 32, offset);
+  return 1;
+#else
+  (void)offset; (void)security; (void)data;
+  return 0;
+#endif
+}
+/* Pages 4 and 5 are reserved for MQTT settings. Page 3 is legacy culfw EEPROM;
+ * original Cube identity/configuration records elsewhere are left untouched. */
+uint8_t mqtt_settings_read(uint8_t bank, uint8_t *data, uint16_t size)
+{
+#ifdef USE_DATAFLASH
+  if (!at45.pDesc || bank > 1 || size > AT45_PageSize(&at45) || AT45_PageNumber(&at45) < 6) return 0;
+  AT45_Read(&at45, data, size, (4 + bank) * AT45_PageSize(&at45));
+  return 1;
+#else
+  (void)bank; (void)data; (void)size; return 0;
+#endif
+}
+uint8_t mqtt_settings_write(uint8_t bank, const uint8_t *data, uint16_t size)
+{
+#ifdef USE_DATAFLASH
+  uint8_t check[32], transfer[MQTT_SETTINGS_BYTES];
+  uint32_t start, offset, length, i;
+  if (!at45.pDesc || bank > 1 || size > sizeof(transfer) || size > AT45_PageSize(&at45) || AT45_PageNumber(&at45) < 6) return 0;
+  start = (4 + bank) * AT45_PageSize(&at45);
+  AT45_Read(&at45, check, 4, start);
+  if (check[0] != 'M' || check[1] != 'Q' || check[2] != 'T' || check[3] != 'C') {
+    /* Never overwrite a page containing unrecognized original device data. */
+    for (offset = 0; offset < AT45_PageSize(&at45); offset += length) {
+      length = AT45_PageSize(&at45) - offset;
+      if (length > sizeof(check)) length = sizeof(check);
+      AT45_Read(&at45, check, length, start + offset);
+      for (i = 0; i < length; ++i) if (check[i] != 0xff) return 0;
+    }
+  }
+  /* The SPI PDC receives into its transmit buffer. Preserve the caller's
+   * const record so the settings layer can compare it against the read-back. */
+  memcpy(transfer, data, size);
+  AT45_Write(&at45, transfer, size, start);
+  memset(transfer, 0, sizeof(transfer));
+  return 1;
+#else
+  (void)bank; (void)data; (void)size; return 0;
+#endif
+}
+#endif
 

@@ -1,0 +1,56 @@
+"""Run portable C tests: python run.py [C compiler and optional arguments]."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+compiler = sys.argv[1:] or ["cc"]
+if compiler == ["--zig"]:
+    import ziglang
+    compiler = [str(Path(ziglang.__file__).with_name("zig.exe" if sys.platform == "win32" else "zig")), "cc"]
+with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
+    for name, flags in (("cdc", []), ("identity", []), ("settings", []), ("transport", []), ("bridge", []), ("bridge", ["-DNO_CREDITS"]), ("transport", ["-DTEST_WITHOUT_HA"]), ("bridge", ["-DTEST_WITHOUT_HA"])):
+        binary = Path(folder) / (name + (".exe" if sys.platform == "win32" else ""))
+        subprocess.run(compiler + flags + ["-std=c99", "-Wall", "-Wextra", "-Werror", "-g",
+                       "-I" + str(HERE / "stubs"), "-I" + str(HERE.parent),
+                       str(HERE / ("test_" + name + ".c")), "-o", str(binary)], check=True)
+        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20)
+        if result.returncode:
+            print("\n".join(result.stdout.splitlines()[-3:]))
+            print(result.stderr, file=sys.stderr)
+            raise SystemExit(result.returncode)
+        configs = {}
+        for line in result.stdout.splitlines():
+            if "\t" not in line:
+                print(line)
+                continue
+            topic, payload = line.split("\t", 1)
+            data = json.loads(payload)
+            if topic.endswith("/config"):
+                assert "avty_t" in data or "availability" in data, topic
+                configs[topic] = data
+        if "-DTEST_WITHOUT_HA" in flags:
+            assert not configs, "Discovery published without HAS_MQTT_HA"
+        if name == "bridge" and "-DTEST_WITHOUT_HA" not in flags:
+            climate = configs["homeassistant/climate/max_ABCDEF/config"]
+            assert climate["modes"] == ["auto", "heat", "off"]
+            assert climate["temp_cmd_t"] == "~/set"
+            assert climate["uniq_id"] == "max_ABCDEF_climate"
+            assert "homeassistant/climate/max_445566/config" not in configs
+            assert "homeassistant/sensor/max_112233_valve_position/config" not in configs
+            assert "homeassistant/binary_sensor/max_445566_window/config" in configs
+            assert len(configs) == 83, len(configs)
+            battery_count = configs["homeassistant/sensor/max_bridge_low_battery_devices/config"]
+            assert battery_count["stat_t"] == "max/bridge/info"
+            assert battery_count["val_tpl"] == "{{ value_json.low_battery_devices }}"
+            assert battery_count["dev"]["ids"] == ["max_bridge"]
+            bridge = configs["homeassistant/sensor/max_bridge_max_radio_address/config"]
+            assert bridge["val_tpl"] == "{{ value_json.max_radio_address }}"
+            assert bridge["dev"]["cns"] == [["mac", "00:11:22:33:44:55"]]
+            assert bridge["dev"]["sw"] == "maxcube2ha-mqtt-5"
+            assert bridge["dev"]["serial_number"] == "NKF0015744"
+            assert "homeassistant/sensor/max_bridge_serial_number/config" in configs
+            assert configs["homeassistant/sensor/max_bridge_ip_address/config"]["stat_t"] == "max/bridge/info"
+            print(f"{len(configs)} discovery payloads validated as JSON")

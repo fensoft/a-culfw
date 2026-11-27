@@ -7,6 +7,17 @@
 #include "display.h"
 
 static unsigned char usbBufferOut[DATABUFFERSIZEOUT];
+#ifdef SAM7
+static volatile uint8_t usb_tx_busy;
+static uint16_t usb_tx_pending;
+
+static void usb_tx_complete(void *argument, unsigned char status,
+                            unsigned int transferred, unsigned int remaining)
+{
+  (void)argument; (void)status; (void)transferred; (void)remaining;
+  usb_tx_busy = 0;
+}
+#endif
 #else
 /* Globals: */
 CDC_Line_Coding_t LineCoding = { BaudRateBPS: 9600,
@@ -84,6 +95,24 @@ CDC_Task(void)
     inCDC_TASK = 0;
   }
 
+#ifdef SAM7
+  /* A configured host may leave its serial port closed indefinitely. Never
+   * wait for that host here: the main loop must keep servicing the watchdog,
+   * Ethernet and radio. Keep the transfer buffer intact until completion. */
+  if (usb_tx_busy) return;
+  if (!usb_tx_pending) {
+    while (TTY_Tx_Buffer.nbytes && usb_tx_pending < DATABUFFERSIZEOUT)
+      usbBufferOut[usb_tx_pending++] = rb_get(&TTY_Tx_Buffer);
+  }
+  if (usb_tx_pending) {
+    usb_tx_busy = 1;
+    if (CDCDSerialDriver_Write(usbBufferOut, usb_tx_pending,
+                              usb_tx_complete, 0) == USBD_STATUS_SUCCESS)
+      usb_tx_pending = 0;
+    else
+      usb_tx_busy = 0; /* Retry the staged bytes on the next task call. */
+  }
+#else
 	if(TTY_Tx_Buffer.nbytes) {
 		uint16_t i=0;
 
@@ -95,6 +124,7 @@ CDC_Task(void)
 		while (CDCDSerialDriver_Write(usbBufferOut,i, 0, 0) != USBD_STATUS_SUCCESS);
 
 	}
+#endif
 
 
 #else

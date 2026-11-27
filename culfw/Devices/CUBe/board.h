@@ -31,7 +31,9 @@
 
 #define ARM
 #define SAM7
-#define USB_IsConnected 0
+#define HAS_USB
+#define USB_IsConnected (USBD_GetState() == USBD_STATE_CONFIGURED)
+#define USB_DESCRIPTOR_SN '1'
 #define HAS_XRAM
 #define UART_BAUD_RATE          115200
 #define HAS_UART                1
@@ -140,7 +142,11 @@
 #define HAS_ETHERNET            1       // undef or define...1
 #define HAS_ETHERNET_KEEPALIVE  1
 #define ETHERNET_KEEPALIVE_TIME 30
+#if !defined(bootloader_CUBE)
+#define HAS_MQTT                1
+#define HAS_MQTT_HA             1
 #define HAS_NTP                 1       // undef or define...1
+#endif
 
 
 

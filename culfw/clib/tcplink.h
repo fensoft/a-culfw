@@ -39,6 +39,9 @@
 
 #include "board.h"
 #include "uipopt.h"
+#ifdef HAS_MQTT
+#include "cul_input.h"
+#endif
 
 void tcplink_appcall(void);
 void tcp_putchar(char data);
@@ -46,6 +49,9 @@ void tcplink_close(char *unused);
 void tcplink_init(void);
 
 struct tcplink_state {
+#ifdef HAS_MQTT
+  cul_input_t input;
+#endif
   u8_t state;
 #ifdef HAS_ETHERNET_KEEPALIVE
   struct timer tmr_keepalive;

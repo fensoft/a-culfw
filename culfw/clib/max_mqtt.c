@@ -1,0 +1,480 @@
+/* Native MAX! -> Home Assistant bridge. Topic names and state fields follow
+ * dktzde/max2mqtt. Only entities backed by implemented commands are advertised.
+ */
+#include "board.h"
+#ifdef HAS_MQTT
+#include <stdio.h>
+#include <string.h>
+#include "mqtt_config.h"
+#include "mqtt.h"
+#include "max_mqtt.h"
+#include "clock.h"
+#include "rf_moritz.h"
+#include "rf_send.h"
+#include "max_mqtt_platform.h"
+#include "mqtt_settings.h"
+#include "../version.h"
+
+#define MAX_MQTT_VERSION "maxcube2ha-mqtt-5"
+
+#define PREFIX MQTT_TOPIC_PREFIX
+#define DISCOVERY MQTT_DISCOVERY_PREFIX
+#define STATUS PREFIX "/bridge/status"
+static max_mqtt_identity_t gateway_identity;
+#define GATEWAY gateway_identity.radio_address
+#define RADIO_QUEUE 8
+#define DISCOVERY_COUNT 28
+#define PEER_COUNT 4
+#define PROFILE_BYTES 26
+typedef struct {
+  uint32_t address, seen;
+  uint8_t observed, configured, type;
+} peer_t;
+typedef struct {
+  uint32_t address, last_tick, last_seen, last_destination, last_sync;
+  uint16_t actual, sequence;
+  uint8_t kind, group, target, mode, flags, valve, actual_known, valve_known;
+  uint8_t discovery, dirty, meta_dirty, registry_dirty, seen, available, availability_dirty;
+  uint8_t state_known, config_known, config_pending, temps[7], sync_due, registry_loaded;
+  uint8_t week_known, week_pending, week_day, week_parts, week_failed, week_publish;
+  uint8_t week[7][PROFILE_BYTES], pending_week[PROFILE_BYTES], profile_status[7];
+  uint8_t command_state;
+  char name[32], command[24];
+  peer_t peers[PEER_COUNT];
+  int rssi;
+} device_t;
+typedef struct {
+  uint8_t data[30], attempts, wake, wake_sent, wake_counter, last_part, report;
+  uint16_t sequence;
+  uint32_t sent;
+} radio_t;
+static device_t devices[MQTT_MAX_DEVICES];
+static uint8_t count, cursor, online_pending, pair_discovery, counter;
+static uint32_t pair_started, diagnostic_tick;
+static uint8_t pairing;
+static radio_t radio[RADIO_QUEUE];
+static uint8_t radio_head, radio_count;
+static char json[1800], topic[128];
+static uint8_t bridge_discovery, bridge_info_dirty;
+static uint32_t bridge_info_tick, received_frames;
+
+static void command_status(device_t *d, uint8_t state);
+static void begin_command(device_t *d, const char *label);
+static uint8_t extended_message(device_t *d, const char *suffix, const char *payload);
+static void extended_receive(device_t *d, const uint8_t *p);
+static void command_complete(radio_t *r, uint8_t result);
+static void restore_registry(const char *name, const char *payload);
+#ifdef HAS_MQTT_HA
+static uint8_t extended_discovery(device_t *d);
+#endif
+static void extensions_task(void);
+static uint8_t publish_extended(device_t *d);
+static void json_escape(char *out, const char *in);
+static uint8_t bridge_step(void);
+
+static uint32_t address(const uint8_t *p)
+{
+  return ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+}
+
+static device_t *find(uint32_t addr)
+{
+  uint8_t i;
+  for (i = 0; i < count; ++i) if (devices[i].address == addr) return &devices[i];
+  return 0;
+}
+
+/* Only short, bounded fields are formatted by the board's minimal snprintf. */
+static void device_id(char *id, uint32_t addr)
+{
+  snprintf(id, 7, "%06X", (unsigned int)addr);
+}
+
+/* Returns slot + 1, or zero if the queue is full. */
+static uint8_t queue_packet(uint32_t dest, uint8_t group, uint8_t type,
+    const uint8_t *payload, uint8_t length)
+{
+  uint8_t *p, slot;
+  device_t *d = find(dest);
+  if (!gateway_identity.valid) { if (d) command_status(d, 12); return 0; }
+  if (length > 19 || radio_count == RADIO_QUEUE) {
+    if (d) command_status(d, 6);
+    return 0;
+  }
+  slot = (radio_head + radio_count++) % RADIO_QUEUE;
+  memset(&radio[slot], 0, sizeof(radio[slot]));
+  p = radio[slot].data;
+  p[0] = 10 + length; p[1] = ++counter;
+  p[2] = group ? 4 : 0; p[3] = type;
+  p[4] = GATEWAY >> 16; p[5] = (GATEWAY >> 8) & 255; p[6] = GATEWAY & 255;
+  p[7] = dest >> 16; p[8] = dest >> 8; p[9] = dest; p[10] = group;
+  if (length) memcpy(p + 11, payload, length);
+  radio[slot].sequence = d ? d->sequence : 0;
+  radio[slot].report = d != 0;
+  radio[slot].last_part = 1;
+  radio[slot].wake = type == 0x10 || type == 0x11 || type == 0x20 || type == 0x21 || type == 0x22;
+  return slot + 1;
+}
+static void queue_command(uint32_t dest, uint8_t group, uint8_t type, uint8_t value)
+{
+  uint8_t padding[4] = {0};
+  queue_packet(dest, group, type, type == 1 ? padding : &value, type == 1 ? 4 : 1);
+}
+
+void max_mqtt_init(void)
+{
+  char ack[10];
+  max_mqtt_identity(&gateway_identity);
+  /* Start MAX! reception and acknowledge messages addressed to this central. */
+  moritz_func("Zr");
+  snprintf(ack, sizeof(ack), "Za%06X", (unsigned int)GATEWAY);
+  moritz_func(ack);
+}
+
+void max_mqtt_connected(void)
+{
+  uint8_t i;
+  online_pending = 1;
+  pair_discovery = 0;
+#ifdef HAS_MQTT_HA
+  pair_discovery = 1;
+#endif
+  bridge_discovery = 0; bridge_info_dirty = 1;
+  for (i = 0; i < count; ++i) {
+    devices[i].discovery = 0;
+    devices[i].dirty = devices[i].meta_dirty = devices[i].registry_dirty = 1;
+    devices[i].availability_dirty = 1;
+    devices[i].week_publish = devices[i].week_known;
+  }
+}
+
+void max_mqtt_receive(const uint8_t *p, uint8_t rssi)
+{
+  uint8_t type, kind, len;
+  uint32_t src;
+  device_t *d;
+  const uint8_t *data;
+  if (p[0] < 10 || p[0] >= MAX_MORITZ_MSG) return;
+  type = p[3]; src = address(p + 4);
+  if (!src || src == GATEWAY) return;
+  ++received_frames;
+  if (type == 0 && pairing && (uint32_t)(ticks - pair_started) < 125UL * 60) {
+    if (!radio_count) queue_command(src, 0, 1, 0);
+    return;
+  }
+  d = find(src);
+  if (type == 2 && p[0] >= 11 && radio_count && address(p + 7) == GATEWAY &&
+      src == address(radio[radio_head].data + 7)) {
+    radio_t *r = &radio[radio_head];
+    if (r->wake_sent && p[1] == r->wake_counter) {
+      r->wake_sent = 0; r->wake = 0; r->attempts = 0;
+    } else if (r->attempts && p[1] == r->data[1]) {
+      command_complete(r, p[11] & 0x80 ? 4 : 3);
+      radio_head = (radio_head + 1) % RADIO_QUEUE; --radio_count;
+    }
+  }
+  kind = type == 0x60 ? 1 : type == 0x70 || type == 0x42 ? 2 : type == 0x30 ? 3 : 0;
+  data = p + 11; len = p[0] - 10;
+  if (type == 2) {
+    if (!d) return;
+    if (d->kind == 3 || len < 4 || data[0] & 0x80) { extended_receive(d, p); return; }
+    ++data; --len;
+  } else if (type == 0x40) {
+    if (!d || d->kind == 3 || !len) return;
+  } else if (!kind) { if (d) extended_receive(d, p); return; }
+  if ((type == 0x60 || type == 0x70) && len < 3) return;
+  if (type == 0x30 && !len) return;
+  if (type == 0x42 && len < 2) return;
+  if (!d) {
+    if (count == MQTT_MAX_DEVICES) return;
+    d = &devices[count++];
+    d->address = src; d->kind = kind; d->target = 40;
+    d->registry_dirty = d->meta_dirty = 1;
+  }
+  if (kind && d->kind != kind) { d->kind = kind; d->discovery = 0; }
+  extended_receive(d, p);
+  d->state_known = 1;
+  if (type != 2 && p[10] && d->group != p[10]) { d->group = p[10]; d->registry_dirty = 1; }
+  d->rssi = ((rssi >= 128 ? (int)rssi - 256 : rssi) / 2) - 74;
+  if (type == 0x30) d->flags = data[0];
+  else if (type == 0x40) {
+    d->mode = data[0] >> 6; d->target = data[0] & 63;
+  } else if (type == 0x42) {
+    d->target = data[0] & 127;
+    if (data[1] >= 10) { d->actual = data[1]; d->actual_known = 1; }
+  } else {
+    d->flags = data[0]; d->mode = data[0] & 3; d->target = data[2] & 127;
+    if (d->kind == 1 && data[1] <= 100) { d->valve = data[1]; d->valve_known = 1; }
+    /* Vacation bytes encode a date, not a measured temperature. Zero means no new sample. */
+    if (d->mode != 2 && len >= 5) {
+      uint16_t measured = ((data[3] & 1) << 8) | data[4];
+      if (measured >= 10) { d->actual = measured; d->actual_known = 1; }
+    }
+  }
+  d->dirty = 1;
+}
+
+/* Parse only exact half-degree values, without float support or strtod. */
+static uint8_t temperature(const char *s)
+{
+  unsigned int whole = 0;
+  uint8_t half = 0;
+  if (*s < '0' || *s > '9') return 0;
+  while (*s >= '0' && *s <= '9') {
+    whole = whole * 10 + *s++ - '0';
+    if (whole > 30) return 0;
+  }
+  if (*s == '.') {
+    ++s;
+    if (*s != '0' && *s != '5') return 0;
+    half = *s++ == '5';
+  }
+  if (*s || whole * 2 + half < 10 || whole * 2 + half > 61) return 0;
+  return whole * 2 + half;
+}
+
+void max_mqtt_message(const char *name, const char *payload)
+{
+  uint32_t addr = 0;
+  uint8_t i, target, mode;
+  device_t *d;
+  const char *suffix;
+#ifdef HAS_MQTT_HA
+  if (!strcmp(name, DISCOVERY "/status")) {
+    if (!strcmp(payload, "online")) max_mqtt_connected();
+    return;
+  }
+#endif
+  if (!strcmp(name, PREFIX "/bridge/pair/set")) {
+    if (!strcmp(payload, "PRESS") || !strcmp(payload, "ON")) {
+      pairing = 1; pair_started = ticks;
+    } else if (!strcmp(payload, "OFF")) pairing = 0;
+    return;
+  }
+  if (!strncmp(name, PREFIX "/bridge/devices/", sizeof(PREFIX "/bridge/devices/") - 1)) {
+    restore_registry(name + sizeof(PREFIX "/bridge/devices/") - 1, payload); return;
+  }
+  if (!strcmp(name, PREFIX "/bridge/time/set")) { extended_message(0, "/clock/set", payload); return; }
+  if (strncmp(name, PREFIX "/", strlen(PREFIX) + 1)) return;
+  suffix = name + strlen(PREFIX) + 1;
+  if (strlen(suffix) < 7) return;
+  for (i = 0; i < 6; ++i) {
+    char c = suffix[i];
+    uint8_t nibble;
+    if (c >= '0' && c <= '9') nibble = c - '0';
+    else if (c >= 'a' && c <= 'f') nibble = c - 'a' + 10;
+    else if (c >= 'A' && c <= 'F') nibble = c - 'A' + 10;
+    else return;
+    addr = (addr << 4) | nibble;
+  }
+  d = find(addr);
+  if (!d) return;
+  suffix += 6;
+  if (extended_message(d, suffix, payload)) return;
+  if (d->kind == 3) return;
+  target = d->target; mode = d->mode;
+  if (!strcmp(suffix, "/set")) {
+    target = temperature(payload);
+    if (!target || (d->config_known && (target < d->temps[3] || target > d->temps[2]))) {
+      command_status(d, 7); return;
+    }
+    mode = 1; /* match max2mqtt: an explicit setpoint selects manual mode */
+  } else if (!strcmp(suffix, "/mode/set")) {
+    if (!strcmp(payload, "auto")) mode = 0;
+    else if (!strcmp(payload, "heat")) { mode = 1; if (target <= 9) target = 40; }
+    else if (!strcmp(payload, "off")) { mode = 1; target = 9; }
+    else { command_status(d, 7); return; }
+  } else if (!strcmp(suffix, "/preset/set")) {
+    if (!strcmp(payload, "boost")) mode = 3;
+    else if (!strcmp(payload, "none")) mode = 0;
+    else if (!strcmp(payload, "eco") || !strcmp(payload, "comfort")) {
+      if (!d->config_known) { command_status(d, 8); return; }
+      mode = 1; target = d->temps[!strcmp(payload, "eco") ? 1 : 0];
+    }
+    else { command_status(d, 7); return; }
+  } else return;
+  begin_command(d, "set_temperature");
+  queue_command(addr, d->group, 0x40, (mode << 6) | (target & 63));
+}
+
+#ifdef HAS_MQTT_HA
+static void common(device_t *d, const char *suffix, const char *name, const char *component)
+{
+  char id[7], escaped[64];
+  device_id(id, d->address);
+  if (d->name[0]) json_escape(escaped, d->name);
+  else snprintf(escaped, sizeof(escaped), "MAX! %s", id);
+  snprintf(topic, sizeof(topic), DISCOVERY "/%s/max_%s%s/config", component, id, suffix);
+  snprintf(json, sizeof(json),
+      "{\"~\":\"" PREFIX "/%s\",\"name\":\"%s\",\"uniq_id\":\"max_%s%s\","
+      "\"availability\":[{\"topic\":\"" STATUS "\"},{\"topic\":\"~/availability\"}],"
+      "\"availability_mode\":\"all\",\"dev\":{\"ids\":[\"max_%s\"],"
+      "\"name\":\"%s\",\"mf\":\"eQ-3\",\"mdl\":\"%s\"},",
+      id, name, id, suffix[0] ? suffix : "_climate", id, escaped,
+      d->kind == 1 ? "MAX! Radiator Thermostat" :
+      d->kind == 2 ? "MAX! Wall Thermostat" : "MAX! Shutter Contact");
+}
+
+static uint8_t discovery(device_t *d)
+{
+  switch (d->discovery) {
+  case 0:
+    if (d->kind == 3) {
+      common(d, "_window", "Window", "binary_sensor");
+      strcat(json, "\"dev_cla\":\"window\",\"stat_t\":\"~/state\","
+          "\"val_tpl\":\"{{ 'ON' if value_json.window == 'open' else 'OFF' }}\"}");
+    } else {
+      common(d, "", "Thermostat", "climate");
+      strcat(json,
+          "\"temp_cmd_t\":\"~/set\",\"temp_stat_t\":\"~/state\","
+          "\"temp_stat_tpl\":\"{{ value_json.temperature }}\","
+          "\"curr_temp_t\":\"~/state\",\"curr_temp_tpl\":\"{{ value_json.current_temperature }}\","
+          "\"mode_cmd_t\":\"~/mode/set\",\"mode_stat_t\":\"~/state\","
+          "\"mode_stat_tpl\":\"{{ value_json.hvac_mode }}\",\"modes\":[\"auto\",\"heat\",\"off\"],"
+          "\"pr_mode_cmd_t\":\"~/preset/set\",\"pr_mode_stat_t\":\"~/state\","
+          "\"pr_mode_val_tpl\":\"{{ value_json.preset_mode }}\",\"pr_modes\":[\"eco\",\"comfort\",\"boost\"],"
+          "\"min_temp\":5,\"max_temp\":30.5,\"temp_step\":0.5,\"precision\":0.1,\"temp_unit\":\"C\"}");
+    }
+    break;
+  case 1:
+    common(d, "_battery", "Battery", "binary_sensor");
+    strcat(json, "\"dev_cla\":\"battery\",\"ent_cat\":\"diagnostic\",\"stat_t\":\"~/state\","
+        "\"val_tpl\":\"{{ 'ON' if value_json.battery == 'low' else 'OFF' }}\"}");
+    break;
+  case 2:
+    common(d, "_rf_error", "RF Error", "binary_sensor");
+    strcat(json, "\"dev_cla\":\"problem\",\"ent_cat\":\"diagnostic\",\"stat_t\":\"~/state\","
+        "\"val_tpl\":\"{{ 'ON' if value_json.rf_error else 'OFF' }}\"}");
+    break;
+  case 3:
+    common(d, "_rssi", "RSSI", "sensor");
+    strcat(json, "\"dev_cla\":\"signal_strength\",\"ent_cat\":\"diagnostic\",\"unit_of_meas\":\"dBm\","
+        "\"stat_cla\":\"measurement\",\"stat_t\":\"~/state\",\"val_tpl\":\"{{ value_json.rssi }}\"}");
+    break;
+  case 4:
+    if (d->kind != 1) { ++d->discovery; return 1; }
+    common(d, "_valve_position", "Valve Position", "sensor");
+    strcat(json, "\"unit_of_meas\":\"%\",\"stat_cla\":\"measurement\",\"stat_t\":\"~/state\","
+        "\"val_tpl\":\"{{ value_json.valve_position }}\",\"ic\":\"mdi:valve\"}");
+    break;
+  default: return extended_discovery(d);
+  }
+  if (!mqtt_publish(topic, json)) return 0;
+  ++d->discovery;
+  return 1;
+}
+
+#endif /* HAS_MQTT_HA */
+
+static uint8_t publish_state(device_t *d)
+{
+  char id[7], actual[12], valve[8];
+  const char *mode = d->mode == 0 ? "auto" : d->mode == 1 ? "manual" :
+      d->mode == 2 ? "vacation" : "boost";
+  const char *hvac = d->mode == 0 ? "auto" : d->mode == 2 ||
+      (d->mode == 1 && d->target <= 9) ? "off" : "heat";
+  device_id(id, d->address);
+  snprintf(topic, sizeof(topic), PREFIX "/%s/state", id);
+  if (d->kind == 3) {
+    snprintf(json, sizeof(json), "{\"window\":\"%s\",", d->flags & 3 ? "open" : "closed");
+  } else {
+    if (d->actual_known) snprintf(actual, sizeof(actual), "%u.%u", d->actual / 10, d->actual % 10);
+    else strcpy(actual, "null");
+    if (d->valve_known) snprintf(valve, sizeof(valve), "%u", d->valve);
+    else strcpy(valve, "null");
+    snprintf(json, sizeof(json),
+        "{\"temperature\":%u.%u,\"current_temperature\":%s,\"mode\":\"%s\","
+        "\"hvac_mode\":\"%s\",\"preset_mode\":\"%s\",\"valve_position\":%s,",
+        d->target / 2, (d->target % 2) * 5, actual, mode, hvac,
+        d->mode == 3 ? "boost" : d->config_known && d->target == d->temps[1] ? "eco" :
+        d->config_known && d->target == d->temps[0] ? "comfort" : "none", valve);
+  }
+  snprintf(json + strlen(json), sizeof(json) - strlen(json),
+      "\"battery\":\"%s\",\"rf_error\":%s,\"rssi\":%d}",
+      d->flags & 128 ? "low" : "ok", d->flags & 64 ? "true" : "false", d->rssi);
+  return mqtt_publish(topic, json);
+}
+
+static void radio_task(void)
+{
+  uint8_t *p, i, packet[30];
+  char command[63];
+  const char *hex = "0123456789ABCDEF";
+  radio_t *r;
+  device_t *d;
+  if (!radio_count) return;
+  r = &radio[radio_head];
+  d = find(address(r->data + 7));
+  if (d && r->data[3] == 0x10 && d->week_pending && d->week_failed) {
+    command_complete(r, 5);
+    radio_head = (radio_head + 1) % RADIO_QUEUE; --radio_count; return;
+  }
+  if (r->wake_sent) {
+    if ((uint32_t)(ticks - r->sent) < 125UL) return;
+    r->wake_sent = r->wake = 0;
+  }
+  if (r->attempts) {
+    if ((uint32_t)(ticks - r->sent) < 125UL * 5) return;
+    if (r->attempts >= 3) {
+      command_complete(r, 5);
+      radio_head = (radio_head + 1) % RADIO_QUEUE; --radio_count; return;
+    }
+  }
+  p = r->data;
+#ifndef NO_CREDITS
+  if (credit_10ms < 100 + (p[0] + 1) * 8 / 10) return;
+#endif
+  if (r->wake) {
+    memcpy(packet, p, 11); packet[0] = 10; packet[1] = ++counter;
+    packet[2] = packet[10] = 0; packet[3] = 0xf1;
+    r->wake_counter = packet[1]; p = packet;
+  }
+  command[0] = 'Z'; command[1] = 's';
+  for (i = 0; i <= p[0]; ++i) {
+    command[2 + 2 * i] = hex[p[i] >> 4];
+    command[3 + 2 * i] = hex[p[i] & 15];
+  }
+  command[2 + 2 * i] = 0;
+  moritz_func(command);
+  r->sent = ticks;
+  if (r->wake) { r->wake_sent = 1; return; }
+  ++r->attempts;
+  d = find(address(p + 7));
+  if (d && r->report && d->sequence == r->sequence) command_status(d, 2);
+  if (p[3] == 3) {
+    command_complete(r, 2); /* time information has no application ACK */
+    radio_head = (radio_head + 1) % RADIO_QUEUE; --radio_count;
+  }
+}
+
+#include "max_mqtt_features.inc"
+#include "max_mqtt_bridge.inc"
+
+void max_mqtt_task(void)
+{
+  uint8_t i;
+  extensions_task();
+  radio_task(); /* Never transmit from uIP's callback (preamble blocks for 1 s). */
+  if (pairing && (uint32_t)(ticks - pair_started) >= 125UL * 60) pairing = 0;
+  if (!mqtt_online()) return;
+  if (online_pending) {
+    if (mqtt_publish(STATUS, "online")) online_pending = 0;
+    return;
+  }
+  if (bridge_step()) return;
+  /* Round robin prevents a chatty device from starving the others. */
+  for (i = 0; i < count; ++i) {
+    device_t *d = &devices[cursor];
+    cursor = (cursor + 1) % count;
+    if (d->availability_dirty || d->registry_dirty) { publish_extended(d); return; }
+#ifdef HAS_MQTT_HA
+    if (d->discovery < DISCOVERY_COUNT) { discovery(d); return; }
+#endif
+    if (publish_extended(d)) return;
+    if (d->dirty && d->state_known) {
+      if (publish_state(d)) d->dirty = 0;
+      return;
+    }
+  }
+}
+#endif

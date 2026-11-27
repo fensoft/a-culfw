@@ -63,7 +63,13 @@
 /// Number of buffer for RX, be carreful: MUST be 2^n
 #define RX_BUFFERS  16
 /// Number of buffer for TX, be carreful: MUST be 2^n
+#if defined(SAM7) && defined(HAS_MQTT)
+/* Three usable TX descriptors suffice for the single-threaded uIP sender;
+ * retain stack space for the 64-device MQTT bridge. RX remains unchanged. */
+#define TX_BUFFERS   4
+#else
 #define TX_BUFFERS   8
+#endif
 
 /// Buffer Size
 #define EMAC_RX_UNITSIZE            128     /// Fixed size for RX buffer

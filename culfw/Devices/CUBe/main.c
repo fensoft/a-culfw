@@ -30,6 +30,11 @@
 #include "ttydata.h"
 #include "cdc.h"
 #include "clock.h"
+#ifdef HAS_MQTT
+#include "max_mqtt.h"
+#include "max_mqtt_platform.h"
+#include "mqtt_settings.h"
+#endif
 #include "fncollection.h"
 #include "rf_receive.h"
 #include "spi.h"
@@ -189,6 +194,9 @@ static void UsbDataReceived(unsigned int unused,
 
 
 const t_fntab fntab[] = {
+#ifdef HAS_MQTT
+  { 'q', mqtt_config_command },
+#endif
 
   { 'B', prepare_boot },
 #ifdef HAS_MBUS
@@ -515,6 +523,10 @@ int main(void)
   checkFrequency();
 #endif
 
+  #ifdef HAS_MQTT
+  max_mqtt_init();
+  #endif
+
   // Main loop
   while (1) {
 
@@ -565,6 +577,9 @@ int main(void)
     #endif
     #ifdef HAS_ETHERNET
       Ethernet_Task();
+    #endif
+    #ifdef HAS_MQTT
+      max_mqtt_task();
     #endif
 
 #ifdef DBGU_UNIT_IN

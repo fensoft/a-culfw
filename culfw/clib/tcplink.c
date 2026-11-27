@@ -14,6 +14,10 @@
 #include "uip.h"
 #include "uip_arp.h"            // uip_arp_out;
 #include "version.h"
+#ifdef HAS_MQTT
+#include "mqtt.h"
+#include "multi_CC.h"
+#endif
 
 #define STATE_CLOSED 0
 #define STATE_OPEN   1
@@ -39,6 +43,11 @@ tcp_putchar(char data)
   int c;
   
   for (c = 0; c < UIP_CONF_MAX_CONNECTIONS; ++c) {
+#ifdef HAS_MQTT
+    /* MQTT owns this TCP slot; never inject the CUL text stream into it. */
+    if(mqtt_owns_connection(&uip_conns[c]))
+      continue;
+#endif
     s = &(uip_conns[c].appstate);
     if(s->offset < sizeof(s->buffer))
       s->buffer[s->offset++] = data;
@@ -139,6 +148,26 @@ closed(void)
 static void
 newdata(void)
 {
+#ifdef HAS_MQTT
+  struct tcplink_state *state = &uip_conn->appstate;
+  uint16_t length = uip_datalen();
+  const uint8_t *data = uip_appdata;
+  output_flush_func = tcpsend;
+  while (length--) {
+    int result = cul_input_feed(&state->input, *data++);
+    if (result) {
+      uint8_t previous = display_channel;
+      display_channel = DISPLAY_TCP;
+#ifdef HAS_MULTI_CC
+      CC1101.instance = 0;
+#endif
+      if (result < 0) DS_P(PSTR("? Invalid or oversized command\r\n"));
+      else if (!callfn(state->input.line)) DS_P(PSTR("? Unknown command\r\n"));
+      memset(state->input.line, 0, sizeof(state->input.line));
+      display_channel = previous;
+    }
+  }
+#else
   u16_t len;
   char *dataptr;
 
@@ -159,6 +188,7 @@ newdata(void)
     --len;
   }
   input_handle_func(DISPLAY_TCP);
+#endif
 }
 
 /*---------------------------------------------------------------------------*/
@@ -169,6 +199,9 @@ tcplink_appcall(void)
   struct tcplink_state *s = (struct tcplink_state *)&(uip_conn->appstate);
 	
   if(uip_connected()) {
+#ifdef HAS_MQTT
+    memset(&s->input, 0, sizeof(s->input));
+#endif
     s->offset = 0;
     s->state = STATE_OPEN;
     if(con_counter++ == 0)
