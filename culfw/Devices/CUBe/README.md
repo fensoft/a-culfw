@@ -13,6 +13,7 @@ The `.bin` files are inside the archive under `culfw/Devices/CUBe/`
 
 ## Flashing the bootloader
 
+- Disconnect power and open the Cube case to access the J1 pins inside.
 - Short the J1 pins on the Cube, then briefly connect and disconnect the USB cable to erase the existing firmware and unlock the flash memory.
 
 **Warning:** This erases the original firmware permanently. It cannot be restored because no unencrypted version is available!
@@ -39,9 +40,9 @@ Alternative to SAM-BA on Linux: https://forum.fhem.de/index.php/topic,38404.msg3
 - Connect the USB cable.
 - Release the button.
 - If a-culfw is already installed on the Cube, the bootloader can also be activated through a terminal connection using the "B01" command.
-- When the bootloader is active, D1 flashes four times per second.
+- When the bootloader is active, the D1 power LED flashes four times per second.
 - Copy CUBE_BL.bin to the USB drive provided by the bootloader.
-- After a successful transfer, the Cube restarts and D1 flashes once per second.
+- After a successful transfer, the Cube restarts and the D1 power LED flashes once per second.
 
 ## Configuration over USB serial
 
