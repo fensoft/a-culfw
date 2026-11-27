@@ -5,6 +5,12 @@
 
 SAM-BA 2.xx: https://www.microchip.com/DevelopmentTools/ProductDetails/PartNO/Atmel%20SAM-BA%20In-system%20Programmer
 
+## Firmware downloads
+
+Download `a-culfw-firmware.zip` from the [GitHub releases](https://github.com/fensoft/a-culfw/releases).
+The `.bin` files are inside the archive under `culfw/Devices/CUBe/`
+(`a-culfw-firmware.zip\culfw\Devices\CUBe`). Extract them before flashing.
+
 ## Flashing the bootloader
 
 - Short the J1 pins on the Cube, then briefly connect and disconnect the USB cable to erase the existing firmware and unlock the flash memory.
