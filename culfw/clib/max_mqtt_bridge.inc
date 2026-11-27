@@ -25,9 +25,11 @@ static void bridge_device(const max_mqtt_network_t *network)
 static void bridge_info(const max_mqtt_network_t *network)
 {
   const mqtt_settings_t *settings = mqtt_settings_active();
+  mqtt_diagnostics_t transport;
   char mac[18], ip[16], mask[16], gateway[16], broker_ip[16], id[7], part[96];
   uint8_t i, available = 0, known_battery = 0, low_battery = battery_count(&known_battery);
   uint32_t utc = max_mqtt_now();
+  mqtt_diagnostics(&transport);
   mac_string(mac, network->mac); ip_string(ip, network->ip);
   ip_string(mask, network->netmask); ip_string(gateway, network->gateway);
   ip_string(broker_ip, settings->broker); device_id(id, GATEWAY);
@@ -56,9 +58,18 @@ static void bridge_info(const max_mqtt_network_t *network)
 #else
   strcat(json, "\"radio_credit_checks\":\"enabled\",");
 #endif
-  snprintf(part, sizeof(part), "\"utc_offset_minutes\":%d,\"eu_dst\":%s,\"utc_unix\":",
+  snprintf(part, sizeof(part), "\"utc_offset_minutes\":%d,\"eu_dst\":%s,",
       MQTT_UTC_OFFSET_MINUTES, MQTT_EU_DST ? "true" : "false");
   strcat(json, part);
+  /* Append transport diagnostics, then the original UTC field. */
+  snprintf(json + strlen(json), sizeof(json) - strlen(json),
+      "\"mqtt_connection_attempts\":%u,\"mqtt_disconnects\":%u,\"mqtt_authentication_failures\":%u,"
+      "\"mqtt_protocol_errors\":%u,\"mqtt_puback_timeouts\":%u,\"mqtt_persistent_acks\":%u,"
+      "\"mqtt_reconnect_delay_seconds\":%u,\"identity_record_offset\":%u,\"identity_conflict\":%s,\"identity_scan_pending\":%s,\"utc_unix\":",
+      (unsigned int)transport.connection_attempts, (unsigned int)transport.disconnects,
+      (unsigned int)transport.authentication_failures, (unsigned int)transport.protocol_errors,
+      (unsigned int)transport.puback_timeouts, (unsigned int)transport.persistent_acks,
+      transport.reconnect_delay_seconds, (unsigned int)gateway_identity.record_offset, gateway_identity.conflict ? "true" : "false", gateway_identity.pending ? "true" : "false");
   if (utc) snprintf(part, sizeof(part), "%u}", (unsigned int)utc);
   else strcpy(part, "null}");
   strcat(json, part);

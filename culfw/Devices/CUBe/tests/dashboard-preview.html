@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MAX! Cube dashboard preview</title>
+<style>
+  :root{color-scheme:dark;--primary-color:#56b8ce;--success-color:#65c3a5;--warning-color:#efb25e;--error-color:#ed8585;--primary-text-color:#e5edf4;--secondary-text-color:#9aabbc;--card-background-color:#16222d;--secondary-background-color:#1a2936;--divider-color:#30414f}
+  body{margin:0;background:#0d1720;color:var(--primary-text-color);font:14px system-ui}main{max-width:1050px;margin:32px auto;padding:0 20px}.header{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px}.sample{font-size:12px;color:var(--secondary-text-color)}nav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}nav button,.header button{background:var(--card-background-color);color:inherit;border:1px solid var(--divider-color);padding:10px 16px;border-radius:10px;cursor:pointer}nav button.active{border-color:var(--primary-color);color:var(--primary-color)}#events{padding:12px;color:var(--secondary-text-color);font-size:12px}.light{color-scheme:light;--primary-text-color:#233642;--secondary-text-color:#607480;--card-background-color:#fff;--secondary-background-color:#f5f8fa;--divider-color:#dae2e7;background:#eaf0f4}.light{--primary-color:#087e9a;--success-color:#168764;--warning-color:#a66b10;--error-color:#be4444}
+</style>
+<main><div class="header"><div><strong>MAX! Cube</strong><div class="sample">Preview · sample data only · no connection to your heating</div></div><button id="theme">Toggle light / dark</button></div><nav aria-label="Dashboard views"></nav><div id="card"></div><div id="events" role="status">Mock services only. Confirmations cannot reach a real device.</div></main>
+<script type="module">
+  import '../homeassistant/max-cube-card.js';
+  import {fixture,installNativePreview} from './dashboard-fixtures.js';
+  installNativePreview();
+  const data=fixture({autoAck:true}),card=document.createElement('max-cube-card');
+  document.querySelector('#card').append(card);card.hass=data.hass;
+  data.notify(()=>{card.hass={...data.hass};document.querySelector('#events').textContent='Mock request: '+JSON.stringify(data.calls.at(-1));});
+  for(const view of ['overview','devices','maintenance','diagnostics']){
+    const button=document.createElement('button');button.textContent=view[0].toUpperCase()+view.slice(1);
+    button.addEventListener('click',()=>{card.setConfig({view});document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b===button));});
+    document.querySelector('nav').append(button);
+  }
+  document.querySelector('nav button').click();
+  document.querySelector('#theme').addEventListener('click',()=>document.body.classList.toggle('light'));
+</script></html>

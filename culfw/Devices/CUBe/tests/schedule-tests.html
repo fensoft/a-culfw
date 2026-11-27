@@ -1,0 +1,89 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>MAX! schedule editor tests</title><h1>Schedule editor tests</h1><pre id="results">Running…</pre><div id="sandbox"></div>
+<script type="module">
+import {buildModel} from '../homeassistant/max-cube-card.js';
+import {DAYS,parseDay,encodeDay,validateDay} from '../homeassistant/max-schedule-editor.js?v=2';
+import {fixture,installNativePreview} from './dashboard-fixtures.js';
+installNativePreview();
+const results=[],assert=(condition,message)=>{if(!condition)throw Error(message);results.push('PASS '+message);};
+const settle=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+const data=fixture(),editor=document.createElement('max-schedule-editor');document.querySelector('#sandbox').append(editor);
+data.hass.states['switch.schedule'].state='off';
+const refresh=()=>editor.update(data.hass,buildModel(data.hass,data.registry),'08289D');
+const report=(day,status,payload,sequence=1)=>{
+  const e=data.hass.states['climate.renamed_rad'];
+  data.hass.states['climate.renamed_rad']={...e,attributes:{...e.attributes,command:'week_profile',command_sequence:sequence,command_status:status,week_profile_status:{[day]:status}}};
+  if(payload!==undefined)data.hass.states['text.rad_week_profile_'+day]={...data.hass.states['text.rad_week_profile_'+day],state:payload};
+  refresh();
+};
+try{
+  const original=parseDay('17,06:00,21,22:00,17');
+  assert(original.length===3&&encodeDay(original)==='17,06:00,21,22:00,17','CSV profile round trips without changing semantics');
+  assert(encodeDay(parseDay('4.5'))==='4.5'&&encodeDay(parseDay('30.5'))==='30.5','firmware temperature limits are supported');
+  assert(['','unknown','unavailable','17,00:00,21','17,06:03,21','NaN','31','17,07:00,21,06:00,17'].every(v=>parseDay(v)===null),'unknown and malformed profiles never become invented schedules');
+  let invalid=false;try{validateDay(Array.from({length:14},(_,i)=>({temp:17,until:i===13?1440:(i+1)*5})));}catch(_){invalid=true;}
+  assert(invalid,'more than thirteen periods is rejected');
+  refresh();assert(editor.shadowRoot.querySelectorAll('.day').length===7,'week has seven visual timelines');
+  assert(editor.shadowRoot.textContent.includes('Unknown · no profile learned'),'unlearned days are explicitly unknown');
+  editor.edit=true;editor.day='monday';editor.render();
+  editor.period=0;editor.change(s=>{s[0].temp=18;});
+  assert(data.calls.length===0&&editor.drafts.size===1,'temperature edits stay local');
+  editor._copyDays(DAYS.slice(0,5));
+  assert(editor.drafts.size===5&&data.calls.length===0,'weekday copy stages drafts without radio commands');
+  const cached=editor.drafts.get('08289D:monday');refresh();
+  assert(editor.drafts.get('08289D:monday')===cached,'telemetry updates preserve unsaved drafts');
+  editor.day='monday';editor.period=0;editor.render();
+  editor.shadowRoot.querySelector('[data-split]').click();
+  assert(editor.slots().length===4&&data.calls.length===0,'splitting a period only changes the draft');
+  editor.shadowRoot.querySelector('[data-delete]').click();
+  assert(editor.slots().length===3&&editor.slots().at(-1).until===1440,'deleting a period preserves full-day coverage');
+  editor.shadowRoot.querySelector('[data-copy-day][value=monday]').checked=true;
+  editor.shadowRoot.querySelector('[data-copy-device][value="088052"]').checked=true;
+  editor._copyReview();
+  assert(editor.review.addresses[0]==='088052'&&!editor.drafts.has('088052:monday')&&data.calls.length===0,'cross-device copy first shows explicit destinations without staging or sending');
+  editor.shadowRoot.querySelector('[data-cancel-copy]').click();
+  assert(!editor.drafts.has('088052:monday'),'cancelled cross-device copy leaves the destination unchanged');
+  editor.review={source:'08289D',addresses:['088052'],days:['monday'],profiles:[original]};editor.render();editor.shadowRoot.querySelector('[data-confirm-copy]').click();
+  assert(!editor.drafts.has('088052:monday'),'copying an unchanged day does not create a redundant write');
+  editor.drafts.clear();editor.stage('08289D','monday',[{temp:18,until:1440}]);editor.stage('08289D','tuesday',[{temp:19,until:1440}]);
+  const saving=editor.save();await settle();
+  assert(data.calls.length===1&&data.calls[0].data.entity_id==='text.rad_week_profile_monday','save sends only the first changed day to its registry entity');
+  report('monday','acknowledged','17,06:00,21,22:00,17',0);await settle();
+  assert(data.calls.length===1,'stale acknowledgement cannot release the next day');
+  report('monday','sent');await settle();assert(editor.results[0].status==='Sending'&&data.calls.length===1,'sending feedback waits for complete radio confirmation');
+  report('monday','acknowledged');await settle();assert(data.calls.length===1,'an ACK without the expected reported profile is insufficient');
+  report('monday','acknowledged','18');await settle();
+  assert(data.calls.length===2&&data.calls[1].data.entity_id==='text.rad_week_profile_tuesday'&&editor.results[0].status==='Confirmed','next day starts only after sequence, ACK and matching profile');
+  report('tuesday','timeout',undefined,2);await saving;
+  assert(editor.drafts.size===1&&editor.drafts.has('08289D:tuesday')&&editor.message.includes('partial write'),'failure preserves the unconfirmed draft and explains partial-write recovery');
+  editor.drafts.clear();editor.stage('08289D','monday',[{temp:20,until:1440}]);
+  data.hass.states['text.rad_week_profile_monday'].state='19';await editor.save();
+  assert(data.calls.length===2&&editor.message.includes('changed while editing'),'external profile changes block stale draft overwrite');
+  editor.drafts.clear();editor.stage('08289D','wednesday',[{temp:20,until:1440}]);editor.stage('08289D','thursday',[{temp:20,until:1440}]);
+  const stopping=editor.save();await settle();editor.stop();await stopping;
+  assert(data.calls.length===3&&editor.drafts.size===2&&editor.message.includes('may still complete'),'stopping cannot cancel an already submitted day and prevents remaining writes');
+  data.hass.states['switch.schedule'].state='on';refresh();await editor.save();
+  assert(data.calls.length===3,'Hide Schedule prevents all further submissions');
+  data.hass.states['switch.schedule'].state='off';refresh();editor.drafts.clear();editor.stage('08289D','friday',[{temp:20,until:1440}]);
+  const disconnect=editor.save();await settle();data.hass.connected=false;refresh();await disconnect;
+  assert(data.calls.length===4&&editor.message.includes('Connection lost'),'disconnect stops the batch without claiming confirmation');
+  data.hass.connected=true;refresh();editor.drafts.clear();editor.edit=true;editor.day='monday';editor.render();
+  editor.stage('08289D','saturday',[{temp:20,until:1440}]);
+  const busy=editor.save();await settle();report('saturday','busy',undefined,2);await busy;
+  assert(editor.message.includes('busy')&&!editor.pending,'queue rejection with an unchanged sequence stops immediately');
+  editor.drafts.clear();editor.stage('08289D','saturday',[{temp:20,until:1440}]);
+  const renamed=editor.save();await settle();
+  const entry=data.registry.find(e=>e.entity_id==='text.rad_week_profile_saturday');entry.unique_id='max_088052_week_profile_saturday';refresh();await renamed;
+  assert(editor.message.includes('entity changed'),'entity identity changes stop pending transfers');entry.unique_id='max_08289D_week_profile_saturday';
+  editor.drafts.clear();
+  // Restore a multi-period day for keyboard and pointer tests.
+  editor.stage('08289D','monday',original);editor.render();
+  editor.shadowRoot.querySelector('[data-handle="monday:0"]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+  assert(editor.slots()[0].until===365,'keyboard boundary adjustment uses five-minute increments');
+  const parent=document.createElement('max-cube-card');parent.setConfig({view:'maintenance'});parent.hass=data.hass;document.querySelector('#sandbox').append(parent);await settle();
+  const child=parent._scheduleEditor;child.edit=true;child.day='sunday';child.stage('08289D','sunday',[{temp:22,until:1440}]);parent._render();
+  assert(parent._scheduleEditor===child&&child.drafts.has('08289D:sunday'),'parent rerenders preserve the editor instance and its drafts');
+  parent.remove();editor.remove();
+  window.testResult={passed:results.length,failed:0};
+}catch(e){editor.stop();results.push('FAIL '+e.stack);window.testResult={passed:results.filter(r=>r.startsWith('PASS')).length,failed:1};}
+document.querySelector('#results').textContent=results.join('\n');
+</script></html>

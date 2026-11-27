@@ -15,6 +15,8 @@ typedef struct {
   uint32_t radio_address;
   char serial[11];
   uint8_t valid;
+  uint8_t conflict, pending;
+  uint32_t record_offset;
 } max_mqtt_identity_t;
 void max_mqtt_identity(max_mqtt_identity_t *identity);
 typedef struct {

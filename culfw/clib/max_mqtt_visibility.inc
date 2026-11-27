@@ -26,7 +26,7 @@ static uint8_t visibility_message(const char *name, const char *payload)
       for (advanced = 0; advanced < 2; ++advanced) {
         snprintf(expected, sizeof(expected), "{\"hide_week_profiles\":%u,\"hide_advanced_settings\":%u,\"hide_device_settings\":%u}", week, network, advanced);
         if (!strcmp(payload, expected)) {
-          set_visibility(week, network, advanced); options_loaded = 1; return 1;
+          set_visibility(week, network, advanced); options_loaded = options_dirty = 1; return 1;
         }
       }
     }
@@ -60,7 +60,7 @@ static uint8_t publish_discovery(device_t *d)
   uint8_t index = d->discovery;
   uint8_t hidden = (hide_week_profiles && ((index >= 21 && index <= 27) || index == 36 || index == 37)) ||
       (hide_advanced_settings && (index == 6 || index == 7 || index == 10 || index == 11 ||
-        index == 38 || index == 39 || index == 40)) ||
+        index == 38 || index == 39 || index == 40 || index == 46)) ||
       (hide_device_settings && (index == 12 || index == 13 || (index >= 16 && index <= 20) ||
         (index >= 28 && index <= 34) || index == 42 || index == 43 || index == 45));
   /* Empty retained discovery removes existing entities, including after reboot.

@@ -30,6 +30,10 @@ struct uip_conn *uip_connect(uip_ipaddr_t *ip, uint16_t port)
 }
 void uip_send(const void *p, uint16_t n) { assert(n <= socket.mss); memcpy(sent,p,n); sent_len=n; }
 void uip_abort(void) { ++aborted; }
+static unsigned int persisted;
+static char persisted_topic[128], persisted_payload[1300];
+void max_mqtt_persisted(const char *t, const char *p)
+{ ++persisted; strcpy(persisted_topic,t); strcpy(persisted_payload,p); }
 void max_mqtt_connected(void) { ++connects; }
 void max_mqtt_message(const char *t, const char *p)
 {
@@ -114,13 +118,26 @@ int main(void)
   assert(mqtt_publish_event("test/event","{\"event_type\":\"eco\"}"));
   event(0,0,0); assert(sent[0] == 0x30); event(ACKED,0,0);
   assert(mqtt_publish("test/clear","")); event(0,0,0); assert(sent[0] == 0x31); event(ACKED,0,0);
+  {
+    uint16_t id;
+    uint8_t puback[4]={0x40,2,0,0};
+    assert(mqtt_publish_persistent("max/bridge/devices/ABCDEF","snapshot"));
+    id=publish_id; event(0,0,0); assert(sent[0]==0x33); event(ACKED,0,0);
+    assert(tx_len && publish_waiting && !persisted && !mqtt_publish("test/state","blocked"));
+    puback[2]=(id+1)>>8;puback[3]=id+1;event(NEWDATA,puback,4);assert(!persisted && publish_id==id);
+    ticks+=125*10;event(0,0,0);assert(sent[0]==0x3b && publish_id==id && diagnostics.puback_timeouts==1);
+    event(ACKED,0,0);puback[2]=id>>8;puback[3]=id;event(NEWDATA,puback,4);
+    assert(persisted==1 && !tx_len && !publish_id);
+    assert(!strcmp(persisted_topic,"max/bridge/devices/ABCDEF") && !strcmp(persisted_payload,"snapshot"));
+    event(NEWDATA,puback,4); assert(persisted==1); /* Duplicate PUBACK is harmless. */
+  }
   ticks+=125*21; event(0,0,0); assert(sent_len==2 && sent[0]==0xc0);
   event(ACKED,0,0);
   buffer[0]=0xd0; buffer[1]=0;
   event(NEWDATA,buffer,2); assert(!ping_pending);
   ticks+=125*21; event(0,0,0); event(ACKED,0,0);
   ticks+=125*11; event(0,0,0); assert(aborted==1 && !mqtt_online());
-  ticks+=125*5; mqtt_task(); assert(connection);
+  ticks+=retry_delay; mqtt_task(); assert(connection);
   event(CONNECTED,0,0); event(ACKED,0,0);
   { uint8_t denied[]={0x20,2,0,5}; event(NEWDATA,denied,4); }
   assert(aborted==2 && !mqtt_online());
@@ -138,6 +155,20 @@ int main(void)
   event(NEWDATA,buffer,len); assert(!strcmp(last_topic,"max/bridge/options"));
   mqtt_reconfigure();event(0,0,0);assert(aborted==4 && !connection);
   mqtt_task();assert(connection); /* reconnect without rebooting the Cube */
+  /* Lost PUBACKs release transport via reconnect; snapshots can be resent. */
+  start();
+  assert(mqtt_publish_persistent("max/bridge/options","options"));event(0,0,0);event(ACKED,0,0);
+  { unsigned int attempt;
+    for(attempt=0;attempt<3;++attempt) { ticks+=125*10;event(0,0,0);if(attempt<2)event(ACKED,0,0); }
+  }
+  assert(!connection && !mqtt_online() && diagnostics.puback_timeouts==3);
+  { uint32_t first_delay=retry_delay;
+    ticks+=retry_delay-1;mqtt_task();assert(!connection);++ticks;mqtt_task();assert(connection);
+    event(CONNECTED,0,0);
+    { uint8_t denied[]={0x20,2,0,5};event(NEWDATA,denied,4); }
+    assert(!connection && retry_delay>first_delay && diagnostics.authentication_failures==1);
+    assert(diagnostics.connection_attempts==2 && diagnostics.disconnects==2);
+  }
   assert(mqtt_settings_stage("ip","0.0.0.0") && mqtt_settings_save());
   mqtt_reconfigure();mqtt_task();assert(!connection); /* also handles a pending TCP SYN */
   puts("transport OK");

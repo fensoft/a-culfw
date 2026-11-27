@@ -22,6 +22,11 @@ static uint8_t phase, tx[TX_SIZE], rx[RX_SIZE], ping_pending, subscribed;
 static uint16_t tx_len, tx_offset, tx_flight, rx_len;
 static uint32_t retry_at, activity, deadline, rx_total, rx_skip;
 static uint8_t restart_requested;
+static uint16_t publish_id, next_publish_id, publish_topic_start, publish_payload_start;
+static uint8_t publish_waiting, publish_retries, failure_streak;
+static uint32_t publish_tick, retry_delay = RETRY_TICKS;
+static mqtt_diagnostics_t diagnostics;
+void mqtt_diagnostics(mqtt_diagnostics_t *out) { *out = diagnostics; }
 void mqtt_reconfigure(void) { restart_requested = 1; }
 
 static void reset(void)
@@ -30,7 +35,22 @@ static void reset(void)
   phase = ping_pending = subscribed = 0;
   tx_len = tx_offset = tx_flight = rx_len = 0;
   rx_total = rx_skip = 0;
+  publish_id = publish_waiting = publish_retries = 0;
   retry_at = ticks;
+}
+
+static void failed(uint8_t malformed)
+{
+  uint32_t seconds;
+  ++diagnostics.disconnects;
+  if (malformed) ++diagnostics.protocol_errors;
+  if (failure_streak < 7) ++failure_streak;
+  seconds = 5UL << (failure_streak - 1);
+  if (seconds > 300) seconds = 300;
+  seconds += uip_ethaddr.addr[5] & 3; /* Stagger reconnects from multiple Cubes. */
+  retry_delay = seconds * 125;
+  diagnostics.reconnect_delay_seconds = seconds;
+  reset();
 }
 
 uint8_t mqtt_owns_connection(const struct uip_conn *conn)
@@ -85,6 +105,40 @@ uint8_t mqtt_publish(const char *topic, const char *payload)
 uint8_t mqtt_publish_event(const char *topic, const char *payload)
 { return publish_packet(topic, payload, 0); }
 
+uint8_t mqtt_publish_persistent(const char *topic, const char *payload)
+{
+  uint16_t pos, topic_length = strlen(topic);
+  size_t len = strlen(payload);
+  if (!mqtt_online() || tx_len || publish_id || topic_length >= 128) return 0;
+  pos = put_string(5, topic);
+  if (!pos || pos + len + 2 >= TX_SIZE) return 0;
+  if (!++next_publish_id) ++next_publish_id;
+  publish_id = next_publish_id;
+  tx[pos++] = publish_id >> 8; tx[pos++] = publish_id;
+  memcpy(tx + pos, payload, len);
+  finish(0x33, pos + len); /* Retained QoS 1. */
+  /* Offsets after remaining-length compaction; reserve one byte for callback NUL. */
+  publish_payload_start = tx_len - len;
+  publish_topic_start = publish_payload_start - topic_length - 2;
+  publish_waiting = publish_retries = 0;
+  return 1;
+}
+
+static void persistent_ack(uint16_t id)
+{
+  char topic[128];
+  uint16_t len;
+  if (!publish_id || id != publish_id || tx_offset + tx_flight != tx_len) return;
+  len = publish_payload_start - publish_topic_start - 2;
+  if (len >= sizeof(topic)) return;
+  memcpy(topic, tx + publish_topic_start, len); topic[len] = 0;
+  tx[tx_len] = 0;
+  ++diagnostics.persistent_acks;
+  max_mqtt_persisted(topic, (char *)tx + publish_payload_start);
+  publish_id = publish_waiting = 0;
+  tx_len = tx_offset = tx_flight = 0;
+}
+
 static void connect_packet(void)
 {
   const mqtt_settings_t *settings = mqtt_settings_active();
@@ -137,6 +191,7 @@ static void subscribe_packet(void)
 static uint8_t packet(uint8_t header, uint8_t *body, uint16_t len)
 {
   if (phase == 1) {
+    if (header == 0x20 && len == 2 && (body[1] == 4 || body[1] == 5)) ++diagnostics.authentication_failures;
     if (header != 0x20 || len != 2 || body[0] || body[1]) return 0;
     phase = 2;
     deadline = ticks;
@@ -149,7 +204,11 @@ static uint8_t packet(uint8_t header, uint8_t *body, uint16_t len)
         || body[0] || body[1] != 1) return 0;
     for (i = 2; i < len; ++i) if (body[i] != 0) return 0;
     phase = 3;
+    failure_streak = 0; retry_delay = RETRY_TICKS;
+    diagnostics.reconnect_delay_seconds = 0;
     max_mqtt_connected();
+  } else if (header == 0x40 && len == 2 && phase == 3) {
+    persistent_ack(((uint16_t)body[0] << 8) | body[1]);
   } else if ((header & 0xf0) == 0x30) {
     uint16_t topic_len, pos;
     uint8_t qos = (header >> 1) & 3;
@@ -211,7 +270,12 @@ static uint8_t receive(const uint8_t *data, uint16_t len)
   return 1;
 }
 
-void mqtt_init(void) { mqtt_settings_init(); restart_requested = 0; reset(); retry_at = ticks - RETRY_TICKS; }
+void mqtt_init(void)
+{
+  mqtt_settings_init(); restart_requested = failure_streak = 0;
+  memset(&diagnostics, 0, sizeof(diagnostics)); retry_delay = RETRY_TICKS;
+  reset(); retry_at = ticks - retry_delay;
+}
 
 void mqtt_task(void)
 {
@@ -220,11 +284,12 @@ void mqtt_task(void)
   uip_ipaddr_t addr;
   if (restart_requested && (!connection || !phase)) {
     if (connection) connection->tcpstateflags = UIP_CLOSED;
-    reset(); restart_requested = 0; retry_at = ticks - RETRY_TICKS;
+    reset(); restart_requested = failure_streak = 0; retry_delay = RETRY_TICKS; retry_at = ticks - retry_delay;
   }
   if (connection || !broker[0] || !(uip_hostaddr[0] | uip_hostaddr[1]) ||
-      (uint32_t)(ticks - retry_at) < RETRY_TICKS) return;
+      (uint32_t)(ticks - retry_at) < retry_delay) return;
   retry_at = ticks;
+  ++diagnostics.connection_attempts;
   uip_ipaddr(addr, broker[0], broker[1], broker[2], broker[3]);
   connection = uip_connect(&addr, HTONS(settings->port));
 }
@@ -232,10 +297,10 @@ void mqtt_task(void)
 void mqtt_appcall(void)
 {
   if (restart_requested) {
-    reset(); restart_requested = 0; retry_at = ticks - RETRY_TICKS;
+    reset(); restart_requested = failure_streak = 0; retry_delay = RETRY_TICKS; retry_at = ticks - retry_delay;
     uip_abort(); return;
   }
-  if (uip_closed() || uip_aborted() || uip_timedout()) { reset(); return; }
+  if (uip_closed() || uip_aborted() || uip_timedout()) { failed(0); return; }
   if (uip_connected()) {
     phase = 1;
     activity = deadline = ticks;
@@ -244,14 +309,26 @@ void mqtt_appcall(void)
   }
   if (uip_acked() && tx_flight) {
     tx_offset += tx_flight; tx_flight = 0;
-    if (tx_offset == tx_len) tx_len = tx_offset = 0;
+    if (tx_offset == tx_len) {
+      if (publish_id) { publish_waiting = 1; publish_tick = ticks; }
+      else tx_len = tx_offset = 0;
+    }
   }
   if (uip_newdata()) {
-    if (!receive(uip_appdata, uip_datalen())) { reset(); uip_abort(); return; }
+    uint32_t authentication_failures = diagnostics.authentication_failures;
+    if (!receive(uip_appdata, uip_datalen())) {
+      failed(authentication_failures == diagnostics.authentication_failures); uip_abort(); return;
+    }
   }
   if ((phase < 3 && (uint32_t)(ticks - deadline) > 125UL * 15) ||
       (ping_pending && (uint32_t)(ticks - deadline) > 125UL * 10)) {
-    reset(); uip_abort(); return;
+    failed(0); uip_abort(); return;
+  }
+  if (publish_id && publish_waiting && (uint32_t)(ticks - publish_tick) >= 125UL * 10) {
+    ++diagnostics.puback_timeouts;
+    if (++publish_retries >= 3) { failed(0); uip_abort(); return; }
+    tx[0] |= 8; /* MQTT DUP, same packet identifier and immutable payload. */
+    tx_offset = tx_flight = 0; publish_waiting = 0;
   }
   if (phase == 2 && !subscribed && !tx_len) {
     subscribe_packet(); subscribed = 1;
@@ -261,7 +338,7 @@ void mqtt_appcall(void)
     tx[0] = 0xc0; tx[1] = 0; tx_len = 2;
     ping_pending = 1; deadline = ticks;
   }
-  if (tx_len && (!tx_flight || uip_rexmit())) {
+  if (tx_len && tx_offset < tx_len && (!tx_flight || uip_rexmit())) {
     if (!tx_flight) {
       tx_flight = tx_len - tx_offset;
       if (tx_flight > uip_mss()) tx_flight = uip_mss();

@@ -182,6 +182,10 @@ jobs:
       - name: Package firmware and checksums
         run: |
           cp README.md CHANGELOG LICENSE firmware/
+          mkdir -p firmware/culfw/Devices/CUBe
+          cp -R culfw/Devices/CUBe/homeassistant firmware/culfw/Devices/CUBe/
+          cp -R culfw/Devices/CUBe/web-flasher firmware/culfw/Devices/CUBe/
+          cp culfw/Devices/CUBe/README.md culfw/Devices/CUBe/MQTT.md firmware/culfw/Devices/CUBe/
           cd firmware
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
           zip -r ../a-culfw-firmware.zip .

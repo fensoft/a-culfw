@@ -2,6 +2,44 @@
 #include <stdio.h>
 #include <string.h>
 #include "../../../clib/max_mqtt_identity.h"
+static uint8_t records[32][32];
+static uint16_t geometry_size;
+static uint8_t read_failure;
+static uint8_t read_record(uint32_t offset, uint8_t *data)
+{
+  assert(offset % geometry_size == 0 && offset / geometry_size < 32);
+  if (read_failure && offset / geometry_size == 7) return 0;
+  memcpy(data, records[offset / geometry_size], 32); return 1;
+}
+static void scan_tests(void)
+{
+  max_mqtt_identity_t id;
+  uint8_t record[32] = {5,1,0,255,255,255,0,6,0xed,0x18,0x10,0xb9,0,0x13,1,0};
+  unsigned int geometry;
+  memcpy(record+16,"NKF0015744",10);
+  for (geometry=0;geometry<2;++geometry) {
+    geometry_size = geometry ? 264 : 256;
+    memset(records,255,sizeof(records));
+    memcpy(records[11],record,32); /* Relocated record, no fixed offset. */
+    assert(max_mqtt_find_identity(geometry_size,32,read_record,&id));
+    assert(id.valid && id.radio_address==0x1810b9 && id.record_offset==11UL*geometry_size+8);
+    {
+      max_mqtt_identity_scan_t scan; unsigned int reads=0;
+      max_mqtt_identity_scan_start(&scan,geometry_size,32);
+      while(scan.identity.pending) {
+        assert(!scan.identity.valid); max_mqtt_identity_scan_step(&scan,read_record);++reads;
+      }
+      assert(reads==26 && scan.identity.valid && scan.identity.radio_address==0x1810b9);
+    }
+    memcpy(records[17],record,32); assert(max_mqtt_find_identity(geometry_size,32,read_record,&id));
+    records[17][11]^=1;
+    assert(!max_mqtt_find_identity(geometry_size,32,read_record,&id) && id.conflict && !id.valid && !id.radio_address);
+    records[17][11]^=1; read_failure=1;
+    assert(!max_mqtt_find_identity(geometry_size,32,read_record,&id) && !id.valid); read_failure=0;
+    records[11][0]=records[17][0]=1;
+    assert(!max_mqtt_find_identity(geometry_size,32,read_record,&id)); /* Payload alone is not identity. */
+  }
+}
 int main(void)
 {
   uint8_t data[32]={0xed,0x18,0x10,0xb9,0,0x13,1,0};
@@ -28,6 +66,7 @@ int main(void)
     record[9]=record[10]=record[11]=0;
     assert(!max_mqtt_decode_device_identity(record,&device));
   }
-  puts("flash identity OK");
+  scan_tests();
+  puts("flash identity, geometry, relocation and conflict detection OK");
   return 0;
 }

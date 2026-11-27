@@ -709,6 +709,16 @@ void dump_flash(void) {
 }
 
 #ifdef HAS_MQTT
+uint8_t flash_geometry(uint16_t *page_size, uint16_t *page_count)
+{
+#ifdef USE_DATAFLASH
+  if (!at45.pDesc) return 0;
+  *page_size = AT45_PageSize(&at45); *page_count = AT45_PageNumber(&at45);
+  return *page_size >= 32 && *page_count > 6;
+#else
+  (void)page_size; (void)page_count; return 0;
+#endif
+}
 /* Identity recovery diagnostic: bounded reads, no erase/program path. */
 uint8_t flash_read_only(uint32_t offset, uint8_t security, uint8_t data[32])
 {

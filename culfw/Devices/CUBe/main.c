@@ -542,6 +542,9 @@ int main(void)
       uart_task();
     #endif
     Minute_Task();
+#ifdef HAS_MQTT
+    moritz_async_task();
+#endif
 
 #ifdef USE_RF_MODE
     rf_mode_task();

@@ -96,6 +96,9 @@ void save_RF_mode(void) {
 }
 
 void set_RF_mode(RF_mode_t mode) {
+#ifdef HAS_MQTT
+  if (mode != RF_mode_moritz) moritz_async_abort();
+#endif
 
 #if defined(HAS_MULTI_CC) && (HAS_MULTI_CC > 1)
   uint8_t instance = CC1101.instance;

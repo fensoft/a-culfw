@@ -84,5 +84,39 @@ static void visibility_and_battery_tests(void)
   memset(&flash_device,0,sizeof(flash_device));
   max_mqtt_message("max/ABCDEF/name/set","Kitchen"); assert(!strcmp(d->name,"Kitchen"));
   max_mqtt_message("max/ABCDEF/name/set",""); assert(!*d->name && d->command_state == 10);
+  reset_bridge();
+  received(0,0xabcdef,GATEWAY,1,(uint8_t[]){0x18,1,0,'K','E','Q','0','4','0','8','0','0','0'},13);
+  d=find(0xabcdef); assert(d && !d->battery_known && !d->group_source && !d->group);
+  attributes(d); assert(strstr(json,"\"group_id\":null") && strstr(json,"\"group_source\":\"unknown\""));
+  publish_state(d); assert(strstr(json,"\"battery\":null") && strstr(json,"\"temperature\":null"));
+  received(0x22,0x777777,d->address,2,(uint8_t[]){0},1);
+  received(2,d->address,0x777777,2,(uint8_t[]){0},1);
+  assert(d->group_source==2 && d->group==0);
+  attributes(d);assert(strstr(json,"\"group_id\":0") && strstr(json,"confirmed_command"));
+  registry_pack(d,record);reset_bridge();restore_registry("ABCDEF",record);d=find(0xabcdef);
+  assert(d && d->group_source==2 && !d->battery_known);
+  /* A PUBACK for an older snapshot must not clear a newer local edit. */
+  registry_pack(d,record); strcpy(d->name,"New edit");d->registry_dirty=1;
+  max_mqtt_persisted("max/bridge/devices/ABCDEF",record);assert(d->registry_dirty);
+  registry_pack(d,record);max_mqtt_persisted("max/bridge/devices/ABCDEF",record);assert(!d->registry_dirty);
+  /* Legacy v2 zero means unknown, rather than confirmed ungrouped. */
+  {
+    unsigned int i; uint8_t data[REGISTRY_V2_BYTES]; uint16_t crc;
+    const char *hex="0123456789ABCDEF";
+    for(i=0;i<REGISTRY_V2_BYTES-2;++i)data[i]=(hex_digit(record[i*2])<<4)|hex_digit(record[i*2+1]);
+    data[0]=2;crc=registry_crc(data,REGISTRY_V2_BYTES-2);data[REGISTRY_V2_BYTES-2]=crc>>8;data[REGISTRY_V2_BYTES-1]=crc;
+    for(i=0;i<REGISTRY_V2_BYTES;++i){record[i*2]=hex[data[i]>>4];record[i*2+1]=hex[data[i]&15];}
+    record[REGISTRY_V2_BYTES*2]=0;reset_bridge();restore_registry("ABCDEF",record);d=find(0xabcdef);
+    assert(d && !d->group && !d->group_source && d->registry_dirty);
+  }
+  reset_bridge();frame(0x60,0x112233,healthy,5);d=find(0x112233);
+  assert(d && d->group==3 && d->group_source==1);
+  memset(d->serial,0,sizeof(d->serial));d->device_type=0;attributes(d);
+  assert(strstr(json,"\"serial_number\":null") && strstr(json,"\"device_firmware\":null"));
+#ifdef HAS_MQTT_HA
+  d->discovery=46;hide_advanced_settings=0;assert(discovery(d));
+  assert(strstr(published_payload,"MAX! Partners") && strstr(published_payload,"json_attr_t"));
+  d->discovery=46;hide_advanced_settings=1;assert(discovery(d));assert(!*published_payload);
+#endif
   puts("visibility cleanup, preference restore, empty text states and battery LED OK");
 }

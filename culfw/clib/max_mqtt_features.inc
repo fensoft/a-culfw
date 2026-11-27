@@ -67,6 +67,7 @@ static void extended_receive(device_t *d, const uint8_t *p)
   peer_t *link;
   d->seen = 1; d->last_tick = ticks; d->last_seen = max_mqtt_now();
   d->last_destination = dest; d->meta_dirty = 1;
+  if (p[3] != 2 && p[10]) learn_group(d, p[10], 1);
   if (!d->available) { d->available = 1; d->availability_dirty = 1; }
   if (dest && dest != GATEWAY && dest != d->address && dest != d->last_controller) {
     link = peer(d, dest, 1);
@@ -229,7 +230,7 @@ static void command_complete(radio_t *r, uint8_t result)
     if (p[3] == 0x11) {
       memcpy(d->temps, p + 11, 7); d->config_known = 1; d->registry_dirty = 1;
     } else if (p[3] == 0x22) {
-      d->group = p[11]; d->registry_dirty = 1;
+      learn_group(d, p[11], 2);
     } else if (p[3] == 0x20 || p[3] == 0x21) {
       peer_t *link = peer(d, address(p + 11), p[3] == 0x20);
       if (link) {
@@ -434,7 +435,8 @@ static uint8_t extended_message(device_t *d, const char *suffix, const char *pay
  * namespace. They contain confirmed configuration only, never pending commands.
  */
 #define REGISTRY_V1_BYTES (1 + 3 + 1 + 1 + 32 + 1 + 7 + 1 + 7 * PROFILE_BYTES + PEER_COUNT * 9 + 4 + 2)
-#define REGISTRY_BYTES (REGISTRY_V1_BYTES + 19)
+#define REGISTRY_V2_BYTES (REGISTRY_V1_BYTES + 19)
+#define REGISTRY_BYTES (REGISTRY_V2_BYTES + 1)
 static uint16_t registry_crc(const uint8_t *p, unsigned int len)
 {
   uint16_t crc = 0xffff;
@@ -454,7 +456,7 @@ static void registry_pack(device_t *d, char *out)
   uint16_t crc;
   const char *hex = "0123456789ABCDEF";
   unsigned int j;
-  *p++ = 2; put_address(p, d->address); p += 3;
+  *p++ = 3; put_address(p, d->address); p += 3;
   *p++ = d->kind; *p++ = d->group;
   memcpy(p, d->name, 32); p += 32;
   *p++ = d->config_known; memcpy(p, d->temps, 7); p += 7;
@@ -469,6 +471,7 @@ static void registry_pack(device_t *d, char *out)
   memcpy(p, d->valve_config, 4); p += 4; *p++ = d->valve_config_known;
   *p++ = d->display_mode; *p++ = d->device_type; *p++ = d->firmware;
   memcpy(p, d->serial, 11); p += 11;
+  *p++ = d->group_source ? d->group_source : d->group ? 3 : 0;
   crc = registry_crc(data, REGISTRY_BYTES - 2); *p++ = crc >> 8; *p = crc;
   for (j = 0; j < REGISTRY_BYTES; ++j) { out[j * 2] = hex[data[j] >> 4]; out[j * 2 + 1] = hex[data[j] & 15]; }
   out[REGISTRY_BYTES * 2] = 0;
@@ -481,7 +484,7 @@ static void restore_registry(const char *name, const char *payload)
   device_t restored, *d, *existing = find(addr);
   unsigned int j, bytes = strlen(payload) / 2;
   if (!addr || addr == GATEWAY || (existing && existing->registry_loaded) ||
-      (!existing && count >= MQTT_MAX_DEVICES) || (strlen(payload) != REGISTRY_BYTES * 2 && strlen(payload) != REGISTRY_V1_BYTES * 2)) return;
+      (!existing && count >= MQTT_MAX_DEVICES) || (strlen(payload) != REGISTRY_BYTES * 2 && strlen(payload) != REGISTRY_V2_BYTES * 2 && strlen(payload) != REGISTRY_V1_BYTES * 2)) return;
   for (j = 0; j < bytes; ++j) {
     int a = hex_digit(payload[j * 2]), b = hex_digit(payload[j * 2 + 1]);
     if (a < 0 || b < 0) return;
@@ -489,7 +492,7 @@ static void restore_registry(const char *name, const char *payload)
   }
   crc = registry_crc(data, bytes - 2);
   if (data[bytes - 2] != (crc >> 8) || data[bytes - 1] != (crc & 255)) return;
-  if (!((data[0] == 1 && bytes == REGISTRY_V1_BYTES) || (data[0] == 2 && bytes == REGISTRY_BYTES))) return;
+  if (!((data[0] == 1 && bytes == REGISTRY_V1_BYTES) || (data[0] == 2 && bytes == REGISTRY_V2_BYTES) || (data[0] == 3 && bytes == REGISTRY_BYTES))) return;
   ++p; if (address(p) != addr) return;
   p += 3; memset(&restored, 0, sizeof(restored)); d = &restored; d->address = addr;
   d->kind = *p++; d->group = *p++;
@@ -512,24 +515,27 @@ static void restore_registry(const char *name, const char *payload)
     if (link->type > 5 || (link->configured && (!link->address || !link->type))) return;
   }
   d->last_seen = get32(p); p += 4;
-  if (bytes == REGISTRY_BYTES) {
+  if (bytes >= REGISTRY_V2_BYTES) {
     memcpy(d->valve_config, p, 4); p += 4; d->valve_config_known = *p++;
     d->display_mode = *p++; d->device_type = *p++; d->firmware = *p++;
     if (d->valve_config_known > 1 || (d->valve_config_known && !valid_valve(d->valve_config)) ||
         d->display_mode > 2 || d->device_type > 5 || !memchr(p, 0, 11)) return;
-    memcpy(d->serial, p, 11);
+    memcpy(d->serial, p, 11); p += 11;
     for (i = 0; i < strlen(d->serial); ++i)
       if (!((d->serial[i] >= 'A' && d->serial[i] <= 'Z') || (d->serial[i] >= '0' && d->serial[i] <= '9'))) return;
     if (d->serial[0] && strlen(d->serial) != 10) return;
   }
+  d->group_source = bytes == REGISTRY_BYTES ? *p : d->group ? 3 : 0;
+  if (d->group_source > 3) return;
   d->week_publish = d->week_known;
   d->meta_dirty = d->availability_dirty = 1;
   d->registry_loaded = 1;
+  d->registry_dirty = 1; /* Upgrade and confirm restored snapshots with QoS 1. */
   if (existing) {
     /* A fresh RF frame may beat the retained snapshot during startup. Merge
      * configuration while keeping the live measurements and observations. */
     if (!existing->name[0]) strcpy(existing->name, d->name);
-    if (!existing->group) existing->group = d->group;
+    if (!existing->group && !existing->group_source) { existing->group = d->group; existing->group_source = d->group_source; }
     if (!existing->config_known && !existing->config_pending) {
       memcpy(existing->temps, d->temps, 7); existing->config_known = d->config_known;
     }
@@ -549,7 +555,7 @@ static void restore_registry(const char *name, const char *payload)
     }
     if (!existing->display_mode && !existing->display_pending) existing->display_mode = d->display_mode;
     if (!existing->serial[0]) { memcpy(existing->serial, d->serial, 11); existing->firmware = d->firmware; existing->device_type = d->device_type; }
-    existing->registry_loaded = existing->meta_dirty = 1;
+    existing->registry_loaded = existing->registry_dirty = existing->meta_dirty = 1;
     existing->discovery = 0; existing->week_publish = existing->week_known;
   } else devices[count++] = *d; /* Restored devices stay offline until fresh RF. */
   group_metadata_changed();
@@ -620,6 +626,15 @@ static void group_metadata_changed(void)
   uint8_t i;
   for (i = 0; i < count; ++i) devices[i].meta_dirty = 1;
 }
+static void learn_group(device_t *d, uint8_t group, uint8_t source)
+{
+  if (d->group == group && d->group_source == source) return;
+  /* A zero unicast header conveys no membership information. Only an accepted
+   * explicit command can establish that the device has no group. */
+  if (d->group == group && d->group_source == 2 && source == 1) return;
+  d->group = group; d->group_source = source;
+  d->registry_dirty = 1; group_metadata_changed();
+}
 static uint8_t same_group(const device_t *d, const device_t *other)
 {
   return other && other != d && !other->forget_step && d->group && other->group == d->group;
@@ -669,14 +684,16 @@ static void attributes(device_t *d)
 {
   static const char *const keys[7] = {"comfort_temp", "eco_temp", "max_temp", "min_temp", "measurement_offset", "window_open_temp", "window_open_duration"};
   uint8_t i;
-  char name[64], stamp[24], dest[7], config[96], v[12], part[384];
+  char name[64], stamp[24], dest[7], config[96], v[12], group[8], part[384];
+  if (d->group || d->group_source) snprintf(group, sizeof(group), "%u", d->group);
+  else strcpy(group, "null");
   json_escape(name, d->name);
   device_id(dest, d->last_destination);
   if (d->last_seen) iso_time(d->last_seen, stamp);
   if (d->config_known) temps_string(d->temps, config); else *config = 0;
-  snprintf(json, sizeof(json), "{\"name\":\"%s\",\"group_id\":%u,\"last_destination\":\"%s\","
+  snprintf(json, sizeof(json), "{\"name\":\"%s\",\"group_id\":%s,\"last_destination\":\"%s\","
       "\"command_status\":\"%s\",\"command\":\"%s\",\"command_sequence\":%u,\"config_temperatures\":\"%s\",",
-      name, d->group, dest, command_states[d->command_state], d->command, d->sequence, config);
+      name, group, dest, command_states[d->command_state], d->command, d->sequence, config);
   if (d->last_seen) snprintf(part, sizeof(part), "\"last_seen\":\"%s\",\"last_seen_unix\":%u,", stamp, (unsigned int)d->last_seen);
   else strcpy(part, "\"last_seen\":null,\"last_seen_unix\":null,");
   strcat(json, part);
@@ -689,6 +706,9 @@ static void attributes(device_t *d)
     else half_string(v, i == 4 ? (int)d->temps[i] - 7 : d->temps[i]);
     snprintf(part, sizeof(part), "\"%s\":%s,", keys[i], v); strcat(json, part);
   }
+  snprintf(part, sizeof(part), "\"group_source\":\"%s\",", d->group_source == 2 ? "confirmed_command" :
+      d->group_source == 1 ? "radio_header" : d->group ? "legacy_record" : "unknown");
+  strcat(json, part);
   advanced_attributes(d);
   if (!hide_advanced_settings) append_partners(d);
   if (!hide_week_profiles) {
@@ -714,6 +734,10 @@ static uint8_t publish_extended(device_t *d)
     if (mqtt_publish_event(topic, json)) d->event_pending = 0;
     return 1;
   }
+  if (d->availability_dirty && d->dirty) {
+    if (publish_state(d)) d->dirty = 0;
+    return 1;
+  }
   if (d->availability_dirty) {
     snprintf(topic, sizeof(topic), PREFIX "/%s/availability", id);
     if (mqtt_publish(topic, d->available ? "online" : "offline")) d->availability_dirty = 0;
@@ -728,7 +752,7 @@ static uint8_t publish_extended(device_t *d)
   if (d->registry_dirty) {
     registry_pack(d, json);
     snprintf(topic, sizeof(topic), PREFIX "/bridge/devices/%s", id);
-    if (mqtt_publish(topic, json)) { d->registry_dirty = 0; d->registry_loaded = 1; }
+    mqtt_publish_persistent(topic, json); /* Dirty until a matching broker PUBACK. */
     return 1;
   }
   for (i = 0; i < 7; ++i) if (d->week_publish & (1 << i)) {

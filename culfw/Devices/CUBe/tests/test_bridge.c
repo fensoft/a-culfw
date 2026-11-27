@@ -63,7 +63,23 @@ uint8_t mqtt_publish(const char *t, const char *p)
   return 1;
 }
 uint8_t mqtt_publish_event(const char *t, const char *p) { return mqtt_publish(t,p); }
+uint8_t mqtt_publish_persistent(const char *t, const char *p)
+{
+  uint8_t ok = mqtt_publish(t,p);
+  if (ok) max_mqtt_persisted(t,p);
+  return ok;
+}
+void mqtt_diagnostics(mqtt_diagnostics_t *out) { memset(out,0,sizeof(*out)); }
 void moritz_func(char *s) { strcpy(last_command,s); if(s[1]=='s') ++transmissions; }
+uint8_t moritz_async_busy(void) { return 0; }
+void moritz_mqtt_cancel(void) {}
+uint8_t moritz_mqtt_send(const uint8_t *p, uint8_t preamble)
+{
+  unsigned int i; const char *hex = "0123456789ABCDEF";
+  assert(preamble); last_command[0]='Z'; last_command[1]='s';
+  for (i=0;i<=p[0];++i) { last_command[2+i*2]=hex[p[i]>>4]; last_command[3+i*2]=hex[p[i]&15]; }
+  last_command[2+i*2]=0; ++transmissions; max_mqtt_transmitted(1); return 1;
+}
 static void frame(uint8_t type, uint32_t src, const uint8_t *data, uint8_t len)
 {
   uint8_t p[30]={0};
@@ -202,6 +218,7 @@ int main(void)
   max_mqtt_init(); assert(!strcmp(last_command,"Za123456"));
   frame(0x60,0xabcdef,radiator,5);
   d=find(0xabcdef); assert(count==1 && d && d->actual==215 && d->target==43);
+  assert(d->group==3 && d->group_source==1);
   assert(d->valve==42 && d->rssi==-112 && d->mode==1);
   frame(0x70,0x112233,wall,5); assert(find(0x112233)->actual==268);
   frame(0x30,0x445566,contact,1); assert(find(0x445566)->kind==3);
@@ -263,6 +280,7 @@ int main(void)
   radio_count=0;
   max_mqtt_message("max/bridge/pair/set","PRESS");
   frame(0,0xabcdef,(const uint8_t[]){0x11,1,0,'K','E','Q','0','1','2','3','4','5','6'},13); assert(radio_count==1 && radio[radio_head].data[0]==14);
+  assert(d->group==3 && d->group_source==1); /* PairPing carries frame() group 3 too. */
   radio_count=0; ticks+=125*61;
   frame(0,0x222222,empty,1); assert(!radio_count);
 #ifdef HAS_MQTT_HA

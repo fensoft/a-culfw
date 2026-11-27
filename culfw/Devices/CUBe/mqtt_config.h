@@ -8,9 +8,6 @@
 #ifndef MQTT_DISCOVERY_PREFIX
 #define MQTT_DISCOVERY_PREFIX "homeassistant"
 #endif
-#ifndef MQTT_CUBE_IDENTITY_OFFSET
-#define MQTT_CUBE_IDENTITY_OFFSET 0x007EE0UL /* validated original Cube configuration payload */
-#endif
 #ifndef MQTT_MAX_DEVICES
 #define MQTT_MAX_DEVICES 64
 #endif

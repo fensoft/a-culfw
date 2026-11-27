@@ -18,6 +18,7 @@
 #include "multi_CC.h"
 #include "rf_mode.h"
 #ifdef HAS_MQTT
+#include <string.h>
 #include "max_mqtt.h"
 #endif
 
@@ -87,6 +88,9 @@ const uint8_t PROGMEM MORITZ_CFG[60] = {
 static uint8_t autoAckAddr[3] = {0, 0, 0};
 static uint8_t fakeWallThermostatAddr[3] = {0, 0, 0};
 static uint32_t lastSendingTicks = 0;
+#ifdef HAS_MQTT
+#include "rf_moritz_async.inc"
+#endif
 
 void
 rf_moritz_init(void)
@@ -182,6 +186,9 @@ rf_moritz_task(void)
 {
   uint8_t enc[MAX_MORITZ_MSG];
   uint8_t rssi;
+#ifdef HAS_MQTT
+  if (moritz_tx.stage >= 2) return; /* Do not treat ongoing TX as an RX fault. */
+#endif
 
 #ifndef USE_RF_MODE
   if(!moritz_on)
@@ -264,6 +271,9 @@ moritz_send(char *in)
 void
 moritz_sendraw(uint8_t *dec, int longPreamble)
 {
+#ifdef HAS_MQTT
+  if (!moritz_async_submit(dec, longPreamble != 0, 0)) DS_P(PSTR("ZBUSY\r\n"));
+#else
   uint8_t hblen = dec[0]+1;
 #ifndef NO_CREDITS
   //1kb/s = 1 bit/ms. we send 1 sec preamble + hblen*8 bits
@@ -378,6 +388,7 @@ moritz_sendraw(uint8_t *dec, int longPreamble)
   }
 #endif
   lastSendingTicks = ticks;
+#endif
 }
 
 void
@@ -395,9 +406,14 @@ moritz_sendAck(uint8_t* enc)
   ackPacket[10] = 0; /* groupid */
   ackPacket[11] = 0; /* payload */
 
+#ifdef HAS_MQTT
+  if (moritz_ack_pending) { DS_P(PSTR("ZBUSY\r\n")); return; }
+  memcpy(moritz_ack, ackPacket, sizeof(moritz_ack));
+  moritz_ack_pending = 1; moritz_ack_ready = ticks + 3;
+#else
   my_delay_ms(20); /* by experiments */
-
   moritz_sendraw(ackPacket, 0);
+#endif
 
   //Inform FHEM that we send an autoack
   MULTICC_PREFIX();

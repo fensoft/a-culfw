@@ -12,7 +12,7 @@ static void reset_bridge(void)
 {
   memset(devices, 0, sizeof(devices)); memset(radio, 0, sizeof(radio));
   memset(observations, 0, sizeof(observations)); memset(observed_profiles, 0, sizeof(observed_profiles));
-  count = cursor = radio_head = radio_count = pairing = 0;
+  count = cursor = radio_head = radio_count = radio_transmitting = pairing = 0;
   hide_device_settings = hide_week_profiles = hide_advanced_settings = options_loaded = options_dirty = 0;
   filter_enabled = MQTT_FILTER_DEVICES; utc_clock = 0; ticks = 0; busy = 0;
 }

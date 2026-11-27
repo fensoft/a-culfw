@@ -22,6 +22,12 @@ options. Devices need not be reset or paired again for flash recovery.
 
 ## Home Assistant display options
 
+The optional [Home Assistant dashboard](homeassistant/README.md) groups gateway
+health, everyday controls, maintenance and detailed diagnostics into separate
+views. It uses MQTT unique IDs to resolve renamed entities, respects the hide
+switches below, and confirms destructive actions performed on that dashboard.
+No additional firmware memory or HA custom integration is required.
+
 Three configuration switches on the Cube control presentation across all devices:
 
 - **Hide Schedule** (`max/bridge/hide_week_profiles/set`, `ON`/`OFF`) removes
@@ -124,8 +130,8 @@ reports `mqtt_settings_source` as `Cube DataFlash` after a successful save.
 ## Compile-time options and build
 
 Non-secret firmware options live in [mqtt_config.h](mqtt_config.h): MQTT/discovery
-topic prefixes, device capacity, availability timeouts, timezone handling and the
-original Cube identity record offset. They are outside the retired local template.
+topic prefixes, device capacity, availability timeouts, radio queue limits and
+timezone handling. They are outside the retired local template.
 Changing these options requires rebuilding; connection settings do not.
 
 Build with the usual ARM toolchain:
@@ -140,18 +146,21 @@ An existing ignored local file can be kept temporarily as a migration reference;
 enter its broker and credentials with the commands above, then save them on the
 Cube. Application firmware flashing does not erase the DataFlash settings pages.
 
-The firmware reads the original Cube configuration payload directly from external
-DataFlash at startup. `MQTT_CUBE_IDENTITY_OFFSET` selects its validated physical
-location (default `0x007EE0` for this Cube). The record must have the Cube payload
-signature, device type zero, a valid nonzero RF address and a valid serial number.
+The firmware scans original page-aligned Cube configuration records in external
+DataFlash after startup, using the detected page size and count. Four pages are
+checked per timer tick so USB, Ethernet and watchdog servicing continue during
+the search. Radio transmission/auto-ACK remain disabled until scanning completes.
+The search validates the record header, Cube payload signature, device type zero, nonzero RF address and
+serial number. Identical copies are accepted; conflicting identities or a read
+failure disable radio transmission. No fixed record offset is required.
 The recovered address is used for outgoing MAX! frames and auto-acknowledgements.
 There is no fallback to the old `123456` placeholder: if identity validation fails,
 radio commands are blocked with `identity_unavailable` and auto-ack is disabled.
 The flash is only read; the original identity record is not modified.
 
 Existing devices paired to this Cube keep their original central address. The
-"MAX! Pair (60 s)" button can be used to pair additional devices. The record location
-is device-specific; inspect a different Cube's own flash before changing the offset.
+"MAX! Pair (60 s)" button can be used to pair additional devices. The recovered
+record offset and any identity conflict are reported in Cube information.
 No identity is inferred from other Cubes or from observed radio destinations.
 
 ## Entities and topics
@@ -188,7 +197,10 @@ including devices currently offline. `battery_known_devices` and
 `battery_unknown_devices` show how many battery states are known/unknown since
 startup. Restored settings and command ACKs without battery flags do not count
 as a healthy battery report. The third (Battery) LED follows the same aggregate;
-USB enumeration/resume no longer lights it. The count is republished when it
+USB enumeration/resume no longer lights it. Unknown battery/RF states publish
+JSON `null`, which HA displays as unknown rather than healthy. Unknown serials,
+firmware versions and device types also publish `null`; restored devices clear
+stale retained measurements before being announced online. The count is republished when it
 changes, in addition to the regular 30-second update. Zero alerts with unknown
 states does not certify all batteries as healthy.
 
@@ -226,8 +238,13 @@ Example radiator thermostat state:
 {"temperature":21.5,"current_temperature":20.8,"mode":"manual","hvac_mode":"heat","preset_mode":"none","valve_position":42,"battery":"ok","rf_error":false,"rssi":-76}
 ```
 
-State, registry and discovery messages use QoS 0 and are retained. The client retries a lost
-connection every five seconds, maintains the session with PING, and republishes
+State and discovery messages use retained QoS 0. Device-registry and presentation
+preference snapshots use retained QoS 1; they stay dirty until a matching broker
+PUBACK confirms the current snapshot. Newer edits are not cleared by an older ACK.
+Missing PUBACKs trigger up to two DUP retransmissions of the same packet, then a
+reconnect; unconfirmed snapshots are republished. Reconnect delays grow from five
+seconds to five minutes, with a small per-Cube offset. Successful subscription
+resets the backoff. The client maintains the session with PING and republishes
 known entities and states after reconnecting or receiving `online` on
 `homeassistant/status`. All entities use the Cube's Last Will topic for
 availability. Send commands without `retain`: retained commands received when
@@ -246,7 +263,10 @@ entities, and a retained `max/<ID>/attributes` JSON document. Attributes include
 - `command`, `command_sequence`, `command_status`, and per-day `week_profile_status`.
 
 The `partners` list also includes the other known devices with the same nonzero
-radio group, marked `same_group: true`. Group 0 means no group and never matches.
+radio group, marked `same_group: true`. Group 0, when confirmed by a group-removal
+command, means no group and never matches. An unlearned group is JSON `null`; old zero-valued snapshots migrate as
+unknown. Nonzero PairPing headers also teach the group. `group_source` identifies
+`radio_header`, `confirmed_command`, `legacy_record` or `unknown`.
 An existing observed/configured partner appears only once and keeps its binding
 flags; a member inferred only from its group has no confirmed-binding claims.
 `same_group_count` counts the other known members, including offline devices.
@@ -256,6 +276,10 @@ Membership is recalculated after group changes, registry restore, renames and
 forgetting devices. Hide Network Settings hides this list as well. This matches
 numeric group IDs among known devices; it does not prove association to the same
 central or replace confirmed radio bindings.
+
+The **MAX! Partners** diagnostic entity shows the number of known partners; open
+its attributes for the `partners` list and `same_group_count`. It follows Hide
+Network Settings and does not populate HA's native Related page.
 
 An observed exchange is evidence of communication, not a complete binding table.
 Broadcasts and messages to the central are not added as peer associations. A shared
@@ -484,6 +508,24 @@ actions:
       payload: "{{ as_timestamp(now()) | int }}"
       retain: false
 ```
+
+## Cooperative radio transmission and transport diagnostics
+
+In MQTT builds, MAX! transmission runs as a timer-driven state machine: inter-frame
+silence, calibration/CCA, the one-second preamble and TX completion all yield to the
+main loop. Auto-ACKs use an owned pending buffer and a minimum 24 ms response delay.
+A busy transmitter prevents the MQTT queue from advancing. Application ACK timers
+start after physical TX completion, not when the packet is queued. Forgetting a
+device cancels its in-flight transmission; switching radio modes aborts pending TX.
+Non-MQTT builds retain the original synchronous radio implementation. Airtime-credit
+build defaults are unchanged.
+
+Cube information includes `mqtt_connection_attempts`, `mqtt_disconnects`,
+`mqtt_authentication_failures`, `mqtt_protocol_errors`, `mqtt_puback_timeouts`,
+`mqtt_persistent_acks` and `mqtt_reconnect_delay_seconds`. These counters reset at
+boot and never include credentials. `identity_record_offset` is the recovered
+physical payload offset, `identity_conflict` reports conflicting Cube records,
+and `identity_scan_pending` identifies the startup scan.
 
 ## Scope and limitations
 

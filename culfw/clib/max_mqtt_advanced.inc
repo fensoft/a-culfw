@@ -144,7 +144,7 @@ static uint8_t radio_priority(const radio_t *r)
 static void select_radio(void)
 {
   uint8_t i, j, best = radio_head;
-  if (radio[radio_head].attempts || radio[radio_head].wake_sent) return;
+  if (radio_transmitting || radio[radio_head].attempts || radio[radio_head].wake_sent) return;
   for (i = 1; i < radio_count; ++i) {
     uint8_t slot = (radio_head + i) % RADIO_QUEUE, blocked = 0;
     if (radio_priority(&radio[slot]) >= radio_priority(&radio[best])) continue;
@@ -162,6 +162,9 @@ static void select_radio(void)
 static void cancel_device_commands(device_t *d)
 {
   uint8_t i, kept = 0;
+  if (radio_transmitting && radio_count && address(radio[radio_head].data + 7) == d->address) {
+    radio_transmitting = 0; moritz_mqtt_cancel();
+  }
   for (i = 0; i < radio_count; ++i) {
     radio_t *r = &radio[(radio_head + i) % RADIO_QUEUE];
     if (address(r->data + 7) != d->address) radio[(radio_head + kept++) % RADIO_QUEUE] = *r;
@@ -243,7 +246,7 @@ static void advanced_complete(device_t *d, const uint8_t *p)
     memcpy(d->valve_config, v, 4); d->valve_config_known = 1;
   }
   if (type == 0x82 && len == 1 && d->kind == 2 && (*v == 0 || *v == 4)) d->display_mode = *v ? 2 : 1;
-  if ((type == 0x22 || type == 0x23) && len == 1) { d->group = type == 0x23 ? 0 : *v; group_metadata_changed(); }
+  if ((type == 0x22 || type == 0x23) && len == 1) { learn_group(d, type == 0x23 ? 0 : *v, 2); }
   if ((type == 0x20 || type == 0x21) && len == 4) {
     peer_t *link = peer(d, address(v), 1);
     if (link) { link->configured = type == 0x20; link->removed = type == 0x21;
@@ -260,7 +263,7 @@ static void advanced_complete(device_t *d, const uint8_t *p)
   }
   if (type == 0xf0) {
     d->reset_cleanup = 1;
-    d->config_known = d->valve_config_known = d->display_mode = d->week_known = d->group = 0;
+    d->config_known = d->valve_config_known = d->display_mode = d->week_known = 0; learn_group(d, 0, 2);
     d->week_publish = 127;
     d->actual_known = d->valve_known = d->state_known = d->available = d->seen = d->battery_known = 0;
     group_metadata_changed();
@@ -408,16 +411,19 @@ static void advanced_receive(device_t *d, const uint8_t *p)
 }
 static void advanced_attributes(device_t *d)
 {
-  char part[256], until[20], controller[7], valve[96] = "";
+  char part[320], until[20], controller[7], serial[16], type[8], firmware[8], valve[96] = "";
+  if (d->serial[0]) snprintf(serial, sizeof(serial), "\"%s\"", d->serial); else strcpy(serial, "null");
+  if (d->device_type) { snprintf(type, sizeof(type), "%u", d->device_type); snprintf(firmware, sizeof(firmware), "%u", d->firmware); }
+  else { strcpy(type, "null"); strcpy(firmware, "null"); }
   until_string(d->until, until); device_id(controller, d->last_controller);
   if (d->valve_config_known) snprintf(valve, sizeof(valve), "%u,%u,%s,%u,%u,%u",
       boost_minutes[d->valve_config[0] >> 5], (d->valve_config[0] & 31) * 5,
       day_names[d->valve_config[1] >> 5], d->valve_config[1] & 31,
       (d->valve_config[2] * 100 + 127) / 255, (d->valve_config[3] * 100 + 127) / 255);
-  snprintf(part, sizeof(part), "\"device_type\":%u,\"serial_number\":\"%s\",\"device_firmware\":%u,"
+  snprintf(part, sizeof(part), "\"device_type\":%s,\"serial_number\":%s,\"device_firmware\":%s,"
       "\"radio_flags\":%u,\"panel_locked\":%s,\"dst_enabled\":%s,\"gateway_flag\":%s,\"last_radio_type\":%u,\"last_controller\":\"%s\",",
-      d->device_type, d->serial, d->firmware, d->flags, d->flags & 32 ? "true" : "false",
-      d->flags & 8 ? "true" : "false", d->flags & 16 ? "true" : "false", d->last_type, controller);
+      type, serial, firmware, d->flags, !d->battery_known ? "null" : d->flags & 32 ? "true" : "false",
+      !d->battery_known ? "null" : d->flags & 8 ? "true" : "false", !d->battery_known ? "null" : d->flags & 16 ? "true" : "false", d->last_type, controller);
   strcat(json, part);
   snprintf(part, sizeof(part), "\"vacation_until\":\"%s\",\"display_mode\":\"%s\",\"config_valve\":\"%s\",",
       until, d->display_mode == 2 ? "Actual" : d->display_mode == 1 ? "Setpoint" : "", valve);
@@ -450,7 +456,8 @@ static const struct { const char *key, *label, *component; uint8_t kind; } advan
   {"dst_enabled", "Automatic DST", "binary_sensor", 5},
   {"device_type", "MAX Device Type", "sensor", 0},
   {"serial_number", "Serial Number", "sensor", 0},
-  {"device_firmware", "Device Firmware", "sensor", 0}
+  {"device_firmware", "Device Firmware", "sensor", 0},
+  {"partners", "MAX! Partners", "sensor", 0}
 };
 static uint8_t advanced_discovery(device_t *d)
 {
@@ -465,11 +472,14 @@ static uint8_t advanced_discovery(device_t *d)
   if (i < 9 || (i >= 10 && i <= 12)) {
     snprintf(part, sizeof(part), "\"cmd_t\":\"~/%s/set\",\"ent_cat\":\"config\",", key); strcat(json, part);
   } else strcat(json, "\"ent_cat\":\"diagnostic\",");
-  if (strcmp(component, "button") && i != 8) {
+  if (i == 18) {
+    strcat(json, "\"stat_t\":\"~/attributes\",\"val_tpl\":\"{{ value_json.partners | count }}\","
+        "\"json_attr_t\":\"~/attributes\",\"ic\":\"mdi:lan-connect\",");
+  } else if (strcmp(component, "button") && i != 8) {
     snprintf(part, sizeof(part), "\"stat_t\":\"~/attributes\",\"val_tpl\":\"{{ value_json.%s }}\",", key); strcat(json, part);
   }
   if (!strcmp(component, "binary_sensor")) {
-    snprintf(part, sizeof(part), "\"val_tpl\":\"{{ 'ON' if value_json.%s else 'OFF' }}\",", key);
+    snprintf(part, sizeof(part), "\"val_tpl\":\"{{ none if value_json.%s is none else 'ON' if value_json.%s else 'OFF' }}\",", key, key);
     /* Replace the ordinary value template, rather than emitting duplicate keys. */
     {
       char *template_start = strstr(json, "\"val_tpl\":");
@@ -517,6 +527,6 @@ static uint8_t forget_task(device_t *d)
     memset(&devices[count], 0, sizeof(*d)); cursor = 0; bridge_info_dirty = 1; group_metadata_changed();
     return 1;
   }
-  if (mqtt_publish(topic, "")) ++d->forget_step;
+  if (step == 1 ? mqtt_publish_persistent(topic, "") : mqtt_publish(topic, "")) ++d->forget_step;
   return 1;
 }

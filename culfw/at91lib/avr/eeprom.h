@@ -22,6 +22,7 @@ uint32_t flash_serial(void);
 void dump_flash(void);
 #ifdef HAS_MQTT
 uint8_t flash_read_only(uint32_t offset, uint8_t security, uint8_t data[32]);
+uint8_t flash_geometry(uint16_t *page_size, uint16_t *page_count);
 uint8_t mqtt_settings_read(uint8_t bank, uint8_t *data, uint16_t size);
 uint8_t mqtt_settings_write(uint8_t bank, const uint8_t *data, uint16_t size);
 #endif

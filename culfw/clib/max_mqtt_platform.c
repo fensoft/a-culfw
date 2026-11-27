@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "ntp.h"
+#include "clock.h"
 #include "max_mqtt_platform.h"
 #include "uip.h"
 #include "uip_arp.h"
@@ -20,23 +21,37 @@ void max_mqtt_battery_led(uint8_t active)
   else LED3_OFF();
 }
 #include "max_mqtt_identity.h"
+static uint8_t read_identity_page(uint32_t offset, uint8_t *data)
+{ return flash_read_only(offset, 0, data); }
 void max_mqtt_identity(max_mqtt_identity_t *identity)
 {
   static uint8_t loaded;
-  static max_mqtt_identity_t stored;
+  static uint32_t scan_tick;
+  static max_mqtt_identity_scan_t scan;
+  uint8_t i;
   if (!loaded) {
-    uint8_t data[32];
-    loaded = 1;
-    if (flash_read_only(MQTT_CUBE_IDENTITY_OFFSET, 0, data)) max_mqtt_decode_identity(data, &stored);
+    uint16_t size = 0, pages = 0;
+    loaded = 1; scan_tick = ticks - 1;
+    if (flash_geometry(&size, &pages)) max_mqtt_identity_scan_start(&scan, size, pages);
   }
-  *identity = stored;
+  if (scan_tick != ticks) {
+    scan_tick = ticks;
+    for (i = 0; i < 4 && scan.identity.pending; ++i) max_mqtt_identity_scan_step(&scan, read_identity_page);
+  }
+  *identity = scan.identity;
+  /* Do not expose a partial match before the conflict search has completed. */
+  if (identity->pending) { identity->valid = 0; identity->radio_address = 0; identity->serial[0] = 0; }
 }
 uint8_t max_mqtt_device_identity(max_mqtt_device_identity_t *identity)
 {
   static uint16_t page = 6; /* Skip current firmware settings banks. */
   uint8_t data[32];
-  uint32_t offset = (uint32_t)page * 264;
-  if (++page == 2048) page = 6;
+  uint16_t size, pages;
+  uint32_t offset;
+  if (!flash_geometry(&size, &pages)) return 0;
+  if (page >= pages) page = 6;
+  offset = (uint32_t)page * size;
+  if (++page == pages) page = 6;
   return flash_read_only(offset, 0, data) && max_mqtt_decode_device_identity(data, identity);
 }
 uint32_t max_mqtt_now(void)

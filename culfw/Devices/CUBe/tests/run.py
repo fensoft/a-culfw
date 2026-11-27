@@ -18,7 +18,7 @@ def unique_object(pairs):
     return result
 
 with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
-    for name, flags in (("cdc", []), ("identity", []), ("settings", []), ("transport", []), ("bridge", []), ("bridge", ["-DNO_CREDITS"]), ("transport", ["-DTEST_WITHOUT_HA"]), ("bridge", ["-DTEST_WITHOUT_HA"])):
+    for name, flags in (("moritz_async", []), ("cdc", []), ("identity", []), ("settings", []), ("transport", []), ("bridge", []), ("bridge", ["-DNO_CREDITS"]), ("transport", ["-DTEST_WITHOUT_HA"]), ("bridge", ["-DTEST_WITHOUT_HA"])):
         binary = Path(folder) / (name + (".exe" if sys.platform == "win32" else ""))
         subprocess.run(compiler + flags + ["-std=c99", "-Wall", "-Wextra", "-Werror", "-g",
                        "-I" + str(HERE / "stubs"), "-I" + str(HERE.parent),
@@ -45,6 +45,9 @@ with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
             assert climate["modes"] == ["auto", "heat", "off"]
             assert climate["temp_cmd_t"] == "~/set"
             assert climate["uniq_id"] == "max_ABCDEF_climate"
+            # HA rejects discovery that advertises its reserved reset preset.
+            assert climate["pr_modes"] == ["eco", "comfort", "Window Open", "On", "boost"]
+            assert "none" not in climate["pr_modes"]
             assert "homeassistant/climate/max_445566/config" not in configs
             assert "homeassistant/sensor/max_112233_valve_position/config" not in configs
             assert "homeassistant/binary_sensor/max_445566_window/config" in configs
@@ -61,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
             bridge = configs["homeassistant/sensor/max_bridge_max_radio_address/config"]
             assert bridge["val_tpl"] == "{{ value_json.max_radio_address }}"
             assert bridge["dev"]["cns"] == [["mac", "00:11:22:33:44:55"]]
-            assert bridge["dev"]["sw"] == "maxcube2ha-mqtt-9"
+            assert bridge["dev"]["sw"] == "maxcube2ha-mqtt-11"
             assert bridge["dev"]["serial_number"] == "NKF0015744"
             assert "homeassistant/sensor/max_bridge_serial_number/config" in configs
             assert configs["homeassistant/sensor/max_bridge_ip_address/config"]["stat_t"] == "max/bridge/info"

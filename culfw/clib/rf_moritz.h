@@ -10,5 +10,12 @@ extern uint8_t moritz_on;
 void rf_moritz_init(void);
 void rf_moritz_task(void);
 void moritz_func(char *in);
+#ifdef HAS_MQTT
+uint8_t moritz_async_busy(void);
+void moritz_async_task(void);
+void moritz_async_abort(void);
+uint8_t moritz_mqtt_send(const uint8_t *data, uint8_t preamble);
+void moritz_mqtt_cancel(void);
+#endif
 
 #endif

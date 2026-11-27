@@ -1,0 +1,87 @@
+name: Cube web flasher
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+  # Releases created with GITHUB_TOKEN do not emit further workflow runs.
+  # Follow the firmware workflow as well, after its ZIP upload has completed.
+  workflow_run:
+    workflows: ['Build and release firmware']
+    types: [completed]
+  push:
+    paths:
+      - 'culfw/Devices/CUBe/web-flasher/**'
+      - '.github/workflows/web-flasher.yml'
+  pull_request:
+    paths:
+      - 'culfw/Devices/CUBe/web-flasher/**'
+      - '.github/workflows/web-flasher.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test SAM-BA recovery protocol
+        working-directory: culfw/Devices/CUBe/web-flasher
+        run: node --test *.test.mjs
+      - name: Test release extraction
+        working-directory: culfw/Devices/CUBe/web-flasher
+        run: python3 -m unittest stage_release_test.py
+
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.event_name == 'release' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    needs: test
+    runs-on: ubuntu-26.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: cube-web-flasher-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/configure-pages@v5
+      - name: Stage browser assets
+        run: |
+          mkdir -p _site
+          cp culfw/Devices/CUBe/web-flasher/{index.html,style.css,app.js,samba.js,release.js,mqtt.js} _site/
+      - name: Download published release firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: fensoft/a-culfw
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ -z "$RELEASE_TAG" ]; then
+            RELEASE_TAG=$(gh release view --json tagName --jq .tagName)
+          fi
+          # Release creation can precede the firmware workflow's asset upload.
+          for attempt in {1..12}; do
+            if gh release download "$RELEASE_TAG" --pattern a-culfw-firmware.zip --dir "$RUNNER_TEMP/cube-release" --clobber; then
+              break
+            fi
+            if [ "$attempt" = 12 ]; then exit 1; fi
+            sleep 10
+          done
+          python3 culfw/Devices/CUBe/web-flasher/stage_release.py \
+            "$RUNNER_TEMP/cube-release/a-culfw-firmware.zip" \
+            --tag "$RELEASE_TAG" --output _site/firmware
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - uses: actions/deploy-pages@v4
+        id: deployment
