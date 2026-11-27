@@ -115,8 +115,11 @@ jobs:
 
       - name: Install AVR and ARM toolchains
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
+          # All build dependencies come from Ubuntu. Ignore unrelated runner
+          # repositories (e.g. packages.microsoft.com), whose outages can fail update.
+          apt_options=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install --no-install-recommends -y \
             make bc gcc-avr binutils-avr avr-libc \
             gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
           avr-gcc --version

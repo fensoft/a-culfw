@@ -24,6 +24,8 @@
 #include "../culfw.h"
 #include "ir.h"
 #include "irmp.h"
+#include "irsndconfig.h"
+#include "irsnd.h"
 
 #define RGB_ON 		0x87
 #define RGB_OFF		0x86
