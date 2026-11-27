@@ -26,29 +26,29 @@ static void bridge_info(const max_mqtt_network_t *network)
 {
   const mqtt_settings_t *settings = mqtt_settings_active();
   char mac[18], ip[16], mask[16], gateway[16], broker_ip[16], id[7], part[96];
-  uint8_t i, available = 0, low_battery = 0;
+  uint8_t i, available = 0, known_battery = 0, low_battery = battery_count(&known_battery);
   uint32_t utc = max_mqtt_now();
   mac_string(mac, network->mac); ip_string(ip, network->ip);
   ip_string(mask, network->netmask); ip_string(gateway, network->gateway);
   ip_string(broker_ip, settings->broker); device_id(id, GATEWAY);
   for (i = 0; i < count; ++i) {
     if (devices[i].available) ++available;
-    if (devices[i].state_known && (devices[i].flags & 128)) ++low_battery;
+
   }
   snprintf(json, sizeof(json),
       "{\"mac_address\":\"%s\",\"ip_address\":\"%s\",\"netmask\":\"%s\","
       "\"gateway\":\"%s\",\"dhcp\":%s,\"tcp_port\":%u,\"max_radio_address\":\"%s\","
       "\"max_radio_address_source\":\"Cube DataFlash\",\"serial_number\":\"%s\","
       "\"identity_valid\":%s,\"mqtt_broker\":\"%s:%u\",\"mqtt_settings_source\":\"%s\","
-      "\"mqtt_tls\":false,\"firmware\":\"" MAX_MQTT_VERSION "\","
+      "\"hide_week_profiles\":%s,\"hide_advanced_settings\":%s,\"hide_device_settings\":%s,\"filter_enabled\":%s,\"mqtt_tls\":false,\"firmware\":\"" MAX_MQTT_VERSION "\","
       "\"culfw_version\":\"" VERSION "\",\"build\":\"" __DATE__ " " __TIME__ "\","
-      "\"uptime\":%u,\"known_devices\":%u,\"online_devices\":%u,\"low_battery_devices\":%u,\"device_capacity\":%u,"
+      "\"uptime\":%u,\"known_devices\":%u,\"online_devices\":%u,\"low_battery_devices\":%u,\"battery_known_devices\":%u,\"battery_unknown_devices\":%u,\"device_capacity\":%u,"
       "\"radio_queue\":%u,\"radio_queue_capacity\":%u,\"clock_synchronized\":%s,"
       "\"pairing\":%s,\"rx_frames\":%u,\"radio_credit_seconds\":%u.%02u,",
       mac, ip, mask, gateway, network->dhcp ? "true" : "false", network->tcp_port, id,
       gateway_identity.serial, gateway_identity.valid ? "true" : "false",
       broker_ip, settings->port, mqtt_settings_persisted() ? "Cube DataFlash" : "defaults (disabled)",
-      (unsigned int)(ticks / 125), count, available, low_battery,
+      hide_week_profiles ? "true" : "false", hide_advanced_settings ? "true" : "false", hide_device_settings ? "true" : "false", filter_enabled ? "true" : "false", (unsigned int)(ticks / 125), count, available, low_battery, known_battery, count - known_battery,
       MQTT_MAX_DEVICES, radio_count, RADIO_QUEUE, utc ? "true" : "false",
       pairing ? "true" : "false", (unsigned int)received_frames, credit_10ms / 100, credit_10ms % 100);
 #ifdef NO_CREDITS
@@ -76,6 +76,8 @@ static uint8_t bridge_step(void)
     {"uptime", "Uptime", 0}, {"known_devices", "Known Devices", 0},
     {"online_devices", "Online Devices", 0}, {"radio_queue", "Radio Queue", 0},
     {"low_battery_devices", "Low Battery Devices", 0},
+    {"battery_known_devices", "Known Battery States", 0},
+    {"battery_unknown_devices", "Unknown Battery States", 0},
     {"clock_synchronized", "Clock Synchronized", 1}, {"firmware", "Firmware", 0},
     {"rx_frames", "Received RF Frames", 0}, {"radio_credit_seconds", "Radio Credits", 0},
     {"radio_credit_checks", "Radio Credit Checks", 0}, {"pairing", "Pairing Active", 1}
@@ -91,8 +93,24 @@ static uint8_t bridge_step(void)
       strcpy(topic, DISCOVERY "/button/max_bridge_pair/config");
       strcpy(json, "{\"name\":\"MAX! Pair (60 s)\",\"uniq_id\":\"max_bridge_pair\","
           "\"cmd_t\":\"" PREFIX "/bridge/pair/set\",\"avty_t\":\"" STATUS "\",");
+    } else if (bridge_discovery == 1) {
+      strcpy(topic, DISCOVERY "/switch/max_bridge_filter/config");
+      strcpy(json, "{\"name\":\"Filter Unknown Devices\",\"uniq_id\":\"max_bridge_filter\","
+          "\"cmd_t\":\"" PREFIX "/bridge/filter/set\",\"stat_t\":\"" PREFIX "/bridge/info\","
+          "\"val_tpl\":\"{{ 'ON' if value_json.filter_enabled else 'OFF' }}\","
+          "\"avty_t\":\"" STATUS "\",\"ent_cat\":\"config\",");
+    } else if (bridge_discovery <= 4) {
+      const char *key = bridge_discovery == 2 ? "hide_week_profiles" :
+          bridge_discovery == 3 ? "hide_advanced_settings" : "hide_device_settings";
+      const char *label = bridge_discovery == 2 ? "Hide Schedule" :
+          bridge_discovery == 3 ? "Hide Network Settings" : "Hide Advanced Settings";
+      snprintf(topic, sizeof(topic), DISCOVERY "/switch/max_bridge_%s/config", key);
+      snprintf(json, sizeof(json), "{\"name\":\"%s\",\"uniq_id\":\"max_bridge_%s\","
+          "\"cmd_t\":\"" PREFIX "/bridge/%s/set\",\"stat_t\":\"" PREFIX "/bridge/info\","
+          "\"val_tpl\":\"{{ 'ON' if value_json.%s else 'OFF' }}\","
+          "\"avty_t\":\"" STATUS "\",\"ent_cat\":\"config\",", label, key, key, key);
     } else {
-      uint8_t index = bridge_discovery - 1;
+      uint8_t index = bridge_discovery - 5;
       const char *key = sensors[index].key;
       char part[180];
       snprintf(topic, sizeof(topic), DISCOVERY "/%s/max_bridge_%s/config",
@@ -112,7 +130,7 @@ static uint8_t bridge_step(void)
     bridge_device(&network);
     if (mqtt_publish(topic, json)) {
       ++bridge_discovery;
-      if (bridge_discovery > sizeof(sensors) / sizeof(sensors[0])) pair_discovery = 0;
+      if (bridge_discovery > 4 + sizeof(sensors) / sizeof(sensors[0])) pair_discovery = 0;
     }
     return 1;
   }

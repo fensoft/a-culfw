@@ -41,7 +41,12 @@ static void event(unsigned int flags, const void *p, uint16_t len)
 }
 static void start(void)
 {
-  uint8_t connack[]={0x20,2,0,0}, suback[]={0x90,7,0,1,0,0,0,0,0};
+  uint8_t connack[]={0x20,2,0,0};
+#ifdef HAS_MQTT_HA
+  uint8_t suback[]={0x90,8,0,1,0,0,0,0,0,0};
+#else
+  uint8_t suback[]={0x90,7,0,1,0,0,0,0,0};
+#endif
   mqtt_init(); mqtt_task(); assert(mqtt_owns_connection(&socket));
   event(CONNECTED,0,0);
   assert(sent[0]==0x10 && sent[9]==0xe6); /* username/password + clean session + retained will */
@@ -94,6 +99,21 @@ int main(void)
   event(REXMIT,0,0); assert(sent_len==1000 && !memcmp(sent,copy,sent_len));
   event(ACKED,0,0); assert(sent_len>0 && sent_len<1000);
   event(ACKED,0,0); assert(!tx_len);
+  {
+    char group_attributes[4480]; unsigned int segments = 0;
+    memset(group_attributes,'x',sizeof(group_attributes)-1); group_attributes[sizeof(group_attributes)-1] = 0;
+    assert(mqtt_publish("max/ABCDEF/attributes",group_attributes));
+    event(0,0,0);
+    while (tx_len) {
+      assert(sent_len && sent_len <= 1000); memcpy(copy,sent,sent_len); first = sent_len;
+      event(REXMIT,0,0); assert(sent_len == first && !memcmp(sent,copy,first));
+      ++segments; event(ACKED,0,0);
+    }
+    assert(segments >= 5); /* Full group metadata spans several TCP segments. */
+  }
+  assert(mqtt_publish_event("test/event","{\"event_type\":\"eco\"}"));
+  event(0,0,0); assert(sent[0] == 0x30); event(ACKED,0,0);
+  assert(mqtt_publish("test/clear","")); event(0,0,0); assert(sent[0] == 0x31); event(ACKED,0,0);
   ticks+=125*21; event(0,0,0); assert(sent_len==2 && sent[0]==0xc0);
   event(ACKED,0,0);
   buffer[0]=0xd0; buffer[1]=0;
@@ -112,6 +132,10 @@ int main(void)
   len=publication(buffer,1,"max/bridge/devices/ABCDEF","snapshot");
   event(NEWDATA,buffer,len);
   assert(!strcmp(last_topic,"max/bridge/devices/ABCDEF") && !strcmp(last_payload,"snapshot"));
+  len=publication(buffer,1,"max/bridge/options","{\"hide_week_profiles\":1,\"hide_advanced_settings\":0}");
+  event(NEWDATA,buffer,len); assert(!strcmp(last_topic,"max/bridge/options"));
+  len=publication(buffer,1,"max/bridge/hide_week_profiles/set","OFF");
+  event(NEWDATA,buffer,len); assert(!strcmp(last_topic,"max/bridge/options"));
   mqtt_reconfigure();event(0,0,0);assert(aborted==4 && !connection);
   mqtt_task();assert(connection); /* reconnect without rebooting the Cube */
   assert(mqtt_settings_stage("ip","0.0.0.0") && mqtt_settings_save());

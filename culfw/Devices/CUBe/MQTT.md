@@ -12,6 +12,50 @@ the Home Assistant status subscription are omitted; MQTT states, diagnostics,
 commands and the retained device registry remain available. Previously retained
 discovery messages are not deleted automatically when switching builds.
 
+Device serial numbers are learned from PairPing and retained in the registry.
+For existing installations, a background read-only scan also recovers validated
+original Cube device records from DataFlash, matching the exact RF address and
+device kind. It never creates devices or changes their radio settings. A serial
+without either source stays unknown. Known serials appear both in the Serial
+Number sensor and in Home Assistant device information, independently of display
+options. Devices need not be reset or paired again for flash recovery.
+
+## Home Assistant display options
+
+Three configuration switches on the Cube control presentation across all devices:
+
+- **Hide Schedule** (`max/bridge/hide_week_profiles/set`, `ON`/`OFF`) removes
+  Vacation, Vacation Until and all seven daily profile entities. It clears retained
+  daily display topics and omits `week_profile_status` from HA attributes.
+- **Hide Network Settings** (`max/bridge/hide_advanced_settings/set`, `ON`/`OFF`)
+  hides link/unlink, group/last-destination, Factory Reset, Forget Device and
+  Remove Group controls, and omits the `partners` attribute.
+- **Hide Advanced Settings** (`max/bridge/hide_device_settings/set`, `ON`/`OFF`)
+  hides Boost Duration/Valve Position, Decalcification Day/Hour, Maximum/Minimum
+  Temperature, Maximum Valve Opening, Measurement Offset, Synchronize Clock,
+  Temperature/Valve Configuration, Valve Offset, Window Open Duration/Temperature,
+  Automatic DST, Device Firmware and MAX Device Type. Serial Number stays visible.
+
+All three default to ON (hidden) on a fresh installation. Existing retained
+preferences take precedence. Changes are retained in `max/bridge/options` and
+restored on reboot when the broker retains that topic. Existing discovery is
+explicitly removed while hidden and republished when shown; a setting that only
+changed `enabled_by_default` would not hide entities already present in HA.
+Device names, confirmed settings, bindings and schedules remain in the registry.
+Hiding controls does not disable their MQTT commands or alter thermostat programs.
+The Cube information document reports all three booleans. The older topic/key
+`hide_advanced_settings` keeps its original network-settings meaning for compatibility;
+`hide_device_settings` controls the new advanced-settings switch. Existing two-option
+retained preferences are upgraded without changing their settings.
+
+MQTT text entities allow empty state (`min: 0`). An unset custom name or unknown
+temperature/valve configuration legitimately has an empty state. HA 2026.11 also
+validates this cached state when availability returns to online, so requiring
+one character would repeatedly raise errors and make those editors unavailable.
+This does not fill unknown thermostat settings with invented defaults. Clearing
+Device Name removes the custom alias; invalid/empty configuration commands remain
+rejected by the firmware.
+
 ## Radio protocols and USB
 
 The CUBe build enables USB CDC serial alongside Ethernet and MQTT. Both CUL
@@ -122,7 +166,8 @@ Radio addresses use six uppercase hexadecimal digits.
 | MAX! radiator thermostat | Climate, battery, RF error, RSSI, valve position, diagnostics and configuration |
 | MAX! wall thermostat | Climate, battery, RF error, RSSI, diagnostics and configuration |
 | MAX! window/door contact | Opening, battery, RF error, RSSI, diagnostics, name and link controls |
-| Cube | Pairing button with a 60-second pairing window |
+| MAX! Eco button | Last action, battery, RF error, diagnostics and press events |
+| Cube | Pairing button and optional device admission filter |
 
 ## Cube information
 
@@ -138,11 +183,14 @@ The retained `max/bridge/info` JSON document updates after MQTT reconnect and ev
 CUL TCP port, build date, culfw version, device/queue capacities, UTC time and time
 zone settings. Authentication credentials are never included.
 
-`low_battery_devices` counts devices whose last received state reported a low
-battery, including devices currently offline. Devices with no received state
-since startup are excluded. The count clears as devices report a healthy
-battery and is also exposed as the Cube diagnostic sensor "Low Battery Devices"
-when `HAS_MQTT_HA` is enabled.
+`low_battery_devices` counts the last actual battery flags received over RF,
+including devices currently offline. `battery_known_devices` and
+`battery_unknown_devices` show how many battery states are known/unknown since
+startup. Restored settings and command ACKs without battery flags do not count
+as a healthy battery report. The third (Battery) LED follows the same aggregate;
+USB enumeration/resume no longer lights it. The count is republished when it
+changes, in addition to the regular 30-second update. Zero alerts with unknown
+states does not certify all batteries as healthy.
 
 `max_radio_address` and `serial_number` come from the validated original Cube
 configuration in its own DataFlash. The serial is also included in Home Assistant
@@ -166,9 +214,9 @@ With the default prefixes and address `ABCDEF`:
 | `homeassistant/climate/max_ABCDEF/config` | Retained thermostat discovery |
 | `homeassistant/binary_sensor/max_ABCDEF_battery/config` | Retained battery discovery |
 | `max/ABCDEF/state` | Retained JSON state |
-| `max/ABCDEF/set` | Setpoint from `5` to `30.5` in `0.5` steps; selects manual mode |
+| `max/ABCDEF/set` | Setpoint from `4.5` to `30.5` in `0.5` steps; selects manual mode |
 | `max/ABCDEF/mode/set` | `auto`, `heat`, or `off` |
-| `max/ABCDEF/preset/set` | `eco`, `comfort`, `boost` or `none`; `none` restores automatic mode |
+| `max/ABCDEF/preset/set` | `eco`, `comfort`, `Window Open`, `On`, `boost` or `none`; see below |
 | `max/bridge/pair/set` | `PRESS` or `ON` to start pairing, `OFF` to stop |
 | `max/bridge/status` | Retained `online` / `offline` status, with Last Will |
 
@@ -197,10 +245,23 @@ entities, and a retained `max/<ID>/attributes` JSON document. Attributes include
   and `configured` flags. Four partner records are available per device.
 - `command`, `command_sequence`, `command_status`, and per-day `week_profile_status`.
 
+The `partners` list also includes the other known devices with the same nonzero
+radio group, marked `same_group: true`. Group 0 means no group and never matches.
+An existing observed/configured partner appears only once and keeps its binding
+flags; a member inferred only from its group has no confirmed-binding claims.
+`same_group_count` counts the other known members, including offline devices.
+For groups larger than eight peers, duplicate names are omitted so every address
+still fits on the Cube, even with 64 known devices and four external bindings.
+Membership is recalculated after group changes, registry restore, renames and
+forgetting devices. Hide Network Settings hides this list as well. This matches
+numeric group IDs among known devices; it does not prove association to the same
+central or replace confirmed radio bindings.
+
 An observed exchange is evidence of communication, not a complete binding table.
 Broadcasts and messages to the central are not added as peer associations. A shared
 radio group does not prove a binding. `configured` means an AddLinkPartner command
-sent by this gateway was acknowledged; it does not claim to enumerate older bindings.
+sent by this gateway, or a fully observed request/ACK exchange, was acknowledged;
+it does not claim to enumerate older bindings.
 
 Device availability uses both the gateway Last Will and the device's own retained
 `max/<ID>/availability` topic. By default a thermostat is considered stale after
@@ -220,8 +281,8 @@ use `sent`, since they do not provide an application acknowledgement.
 Set Device Name in Home Assistant, or publish a name to `max/<ID>/name/set`.
 Names are limited to 31 UTF-8 bytes. The device ID and entity unique IDs stay stable.
 
-Devices, names, groups, confirmed temperature settings, confirmed weekly profiles
-and partner records are saved as versioned, checksummed retained snapshots under
+Devices, names, groups, confirmed temperature/valve settings, display mode,
+identification, confirmed weekly profiles and partner records are saved as versioned, checksummed retained snapshots under
 `max/bridge/devices/<ID>`. The Cube restores them on reconnect, without replaying
 commands or assuming cached devices are online. Pending operations and live
 measurements are not restored as confirmed state.
@@ -260,9 +321,97 @@ command topics allow individual changes:
 | `window_open_duration/set` | 0–255 minutes, steps of 5 |
 | `group_id/set` | 0–255; changes are committed only after ACK |
 
-`eco` and `comfort` presets select the confirmed configured temperature in manual
-mode. These changes, and radio group changes, are never applied to the confirmed
+`eco`, `comfort` and `Window Open` select their configured temperature and preserve
+auto/manual mode. `On` requests 30.5 degrees C. `boost` leaves the setpoint unchanged.
+`none` ends a boost by restoring its remembered auto/manual mode and setpoint, or
+returns to auto otherwise. A vacation is not recreated without its end date.
+Auto is sent with temperature zero to resume the thermostat's weekly programme. These changes, and radio group changes, are never applied to the confirmed
 configuration cache on timeout or rejection.
+
+## Valve configuration and wall display
+
+Radiators accept a full ConfigValve (`0x12`) block on `max/<ID>/config_valve/set`:
+
+```text
+15,80,saturday,12,100,0
+```
+
+Fields are boost duration (minutes), boost opening (%), decalcification weekday,
+decalcification hour, maximum opening (%) and valve offset (%). Boost durations
+are 0, 5, 10, 15, 20, 25, 30 or 60 minutes. Boost opening is 0-100 in steps of 5;
+maximum opening and offset are 0-100. Days are lowercase English names or their
+three-letter abbreviations; hours are 0-23. Percentages reflect MAX! byte quantization.
+
+Once the full block is known, individual topics and HA controls are available:
+`boost_duration/set`, `boost_valve_position/set`, `decalc_day/set`, `decalc_hour/set`,
+`max_valve_setting/set` and `valve_offset/set`. Values are committed on ACK. Unknown
+blocks are not filled with defaults, and overlapping edits return `busy`.
+
+Wall thermostats expose a Display Mode select. Send `Actual` or `Setpoint` to
+`max/<ID>/display_mode/set` for SetDisplayActualTemperature (`0x82`). Matching ACKs
+and wall status reports update the setting. Other device types omit this control.
+
+## Vacation mode
+
+Publish to `max/<ID>/vacation/set`:
+
+```json
+{"temperature":12,"until":"2026-12-01 18:30"}
+```
+
+The text entity also accepts `12,2026-12-01 18:30`. Dates use local thermostat time,
+years 2000-2063 and full/half-hour steps. A synchronized gateway clock and a future
+end date are required. JSON may omit temperature only if the eco setting is known.
+The cache is updated on ACK. `off` ends vacation early and resumes the programme.
+Vacation Until also decodes dates reported by thermostats. Date bytes are never
+interpreted as a measurement, which becomes unknown in vacation mode.
+
+## Filtering, Eco buttons and removal
+
+The Cube's Filter Unknown Devices switch writes `max/bridge/filter/set`: `ON` or
+`OFF`. The default is OFF (`MQTT_FILTER_DEVICES=0`), including after a reboot.
+When ON, known devices, telegrams addressed to this Cube's recovered RF address
+and devices entering the pairing window are accepted. Other unknown senders do
+not create entities. Existing entries are not removed by enabling the filter;
+forget unwanted entries separately. A shared group alone does not admit a device.
+The Cube information document reports `filter_enabled`.
+
+PushButtonState (`0x50`) creates an Eco button. Its retained state includes
+`button` (`eco`/`auto`) and `button_sequence`. New presses publish JSON to
+`max/<ID>/event` **without retain**, preventing replay on reconnect. Adjacent
+retransmissions with the same counter do not emit another event. Battery/RF flags
+follow FHEM decoding and do not provide a battery percentage.
+
+Send `PRESS` to `max/<ID>/remove_group/set`, or `0` to `group_id/set`, for
+RemoveGroupId (`0x23`). Nonzero groups use SetGroupId (`0x22`).
+
+Two separate HA buttons accept `PRESS`:
+
+- `max/<ID>/forget/set` cancels queued commands, clears retained registry, state,
+  attributes, profiles and discovery, then releases the device slot. No radio
+  reset is sent. Cleanup resumes after MQTT reconnect. A device heard again can
+  be rediscovered under the admission rules above.
+- `max/<ID>/factory_reset/set` sends Reset (`0xF0`) to the physical device.
+  Confirmed settings are invalidated on ACK. The HA device is not automatically
+  forgotten. Finish earlier commands to that device first; new commands are
+  refused while reset is pending.
+
+Additional diagnostics decode local-control lock, DST/gateway flags, last radio
+type, and PairPing device type/firmware/serial. Encodings follow
+[FHEM MAX](https://github.com/mhop/fhem-mirror/blob/master/fhem/FHEM/10_MAX.pm) and
+[CUL_MAX](https://github.com/mhop/fhem-mirror/blob/master/fhem/FHEM/14_CUL_MAX.pm).
+Firmware is reported as its raw version byte. Unknown flags are not assigned
+invented meanings. This does not query complete settings or binding tables.
+
+Link requests heard for an already known destination are also decoded. A partner's
+`requested` flag records a heard request, `remove_requested` identifies an unlink
+request, and `acknowledged` requires a matching accepted device ACK (source,
+destination and counter). Rejected/expired requests do not replace confirmed links.
+`last_controller` identifies the configuration sender. Four concurrent observed
+requests are tracked for up to 15 seconds. Observed temperature, valve, display,
+group and reset commands update the cache only on matching ACK. Observed weekly
+profiles require all parts; day groups 7/8/9 (weekend/workdays/all days, as observed
+in max2mqtt) are decoded too. This remains a partial observation of the topology.
 
 ## Link partners
 
@@ -344,11 +493,17 @@ actions:
   seconds apart, while respecting the firmware's radio transmission credits
   when credit checks are enabled (`NO_CREDITS=0`).
   An acknowledgement with the matching address and counter stops retries.
-  Additional commands are ignored when the queue is full. An unreachable device
-  keeps its last confirmed state.
+  Interactive temperature commands precede unstarted bulk traffic for other
+  devices; same-device ordering and in-flight ACK waits are preserved. Profiles
+  and automatic clock updates leave two slots for interactive work. With credit
+  checks enabled, profiles leave `MQTT_BULK_CREDIT_RESERVE` credits (default 200).
+  Waits expire after `MQTT_RADIO_QUEUE_TIMEOUT` seconds (900), or
+  `MQTT_BULK_QUEUE_TIMEOUT` (7200) for profiles. Status distinguishes
+  `waiting_credits`, `queue_expired`, `rejected` and ACK `timeout`.
+  Full queues return `queue_full`. Earlier confirmed settings are preserved.
 - Configuration and link operations use a WakeUp frame before the actual command.
   Incoming WakeUp ACKs do not falsely confirm the following configuration command.
-  Vacation mode can be observed but is not available as a command.
+  Valve, display, temperature, group and link caches are committed on ACK.
 - Prefixes are limited to 48 characters and MQTT credentials to 96 UTF-8 bytes.
   The client uses one additional TCP connection; the CUL port remains available.
 - Use distinct prefixes for multiple gateways. MAX! entity identifiers correspond

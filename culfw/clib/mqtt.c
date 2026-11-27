@@ -14,7 +14,7 @@
 #include "mqtt_settings.h"
 
 #define STATUS_TOPIC MQTT_TOPIC_PREFIX "/bridge/status"
-#define TX_SIZE 2048
+#define TX_SIZE 4608
 #define RX_SIZE 1536
 #define RETRY_TICKS (125UL * 5)
 static struct uip_conn *connection;
@@ -69,7 +69,7 @@ static uint8_t finish(uint8_t header, uint16_t end)
   return 1;
 }
 
-uint8_t mqtt_publish(const char *topic, const char *payload)
+static uint8_t publish_packet(const char *topic, const char *payload, uint8_t retain)
 {
   uint16_t pos;
   size_t len = strlen(payload);
@@ -77,8 +77,13 @@ uint8_t mqtt_publish(const char *topic, const char *payload)
   pos = put_string(5, topic);
   if (!pos || pos + len > TX_SIZE) return 0;
   memcpy(tx + pos, payload, len);
-  return finish(0x31, pos + len); /* QoS 0, retained */
+  return finish(retain ? 0x31 : 0x30, pos + len); /* QoS 0 */
 }
+
+uint8_t mqtt_publish(const char *topic, const char *payload)
+{ return publish_packet(topic, payload, 1); }
+uint8_t mqtt_publish_event(const char *topic, const char *payload)
+{ return publish_packet(topic, payload, 0); }
 
 static void connect_packet(void)
 {
@@ -113,6 +118,7 @@ static void subscribe_packet(void)
   static const char *const filters[] = {
     MQTT_TOPIC_PREFIX "/+/set", MQTT_TOPIC_PREFIX "/+/+/set",
     MQTT_TOPIC_PREFIX "/+/week_profile/+/set", MQTT_TOPIC_PREFIX "/bridge/devices/+",
+    MQTT_TOPIC_PREFIX "/bridge/options",
 #ifdef HAS_MQTT_HA
     MQTT_DISCOVERY_PREFIX "/status"
 #endif
@@ -136,7 +142,11 @@ static uint8_t packet(uint8_t header, uint8_t *body, uint16_t len)
     deadline = ticks;
   } else if (header == 0x90) {
     unsigned int i;
-    if (phase != 2 || len != 7 || body[0] || body[1] != 1) return 0;
+    if (phase != 2 || len != 2 + 5
+#ifdef HAS_MQTT_HA
+        + 1
+#endif
+        || body[0] || body[1] != 1) return 0;
     for (i = 2; i < len; ++i) if (body[i] != 0) return 0;
     phase = 3;
     max_mqtt_connected();
@@ -152,9 +162,10 @@ static uint8_t packet(uint8_t header, uint8_t *body, uint16_t len)
     if (len - pos >= sizeof(payload) || memchr(body + 2, 0, len - 2)) return 1;
     memcpy(topic, body + 2, topic_len); topic[topic_len] = 0;
     memcpy(payload, body + pos, len - pos); payload[len - pos] = 0;
-    /* Only registry snapshots may be restored from retained messages. */
+    /* Only registry and presentation snapshots may be restored as retained state. */
     if ((header & 1) && strncmp(topic, MQTT_TOPIC_PREFIX "/bridge/devices/",
-        sizeof(MQTT_TOPIC_PREFIX "/bridge/devices/") - 1)) return 1;
+        sizeof(MQTT_TOPIC_PREFIX "/bridge/devices/") - 1) &&
+        strcmp(topic, MQTT_TOPIC_PREFIX "/bridge/options")) return 1;
     if (phase == 3) max_mqtt_message(topic, payload);
   } else if (header == 0xd0 && !len) {
     ping_pending = 0;

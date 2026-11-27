@@ -20,6 +20,19 @@
 #ifndef MQTT_CONTACT_TIMEOUT
 #define MQTT_CONTACT_TIMEOUT 93600UL
 #endif
+/* Device admission filter is opt-in; known devices remain accepted. */
+#ifndef MQTT_FILTER_DEVICES
+#define MQTT_FILTER_DEVICES 0
+#endif
+#ifndef MQTT_RADIO_QUEUE_TIMEOUT
+#define MQTT_RADIO_QUEUE_TIMEOUT 900UL
+#endif
+#ifndef MQTT_BULK_QUEUE_TIMEOUT
+#define MQTT_BULK_QUEUE_TIMEOUT 7200UL
+#endif
+#ifndef MQTT_BULK_CREDIT_RESERVE
+#define MQTT_BULK_CREDIT_RESERVE 200
+#endif
 /* Local schedule time: CET/CEST by default. Last-seen timestamps always use UTC. */
 #ifndef MQTT_UTC_OFFSET_MINUTES
 #define MQTT_UTC_OFFSET_MINUTES 60

@@ -21,4 +21,22 @@ static inline uint8_t max_mqtt_decode_identity(const uint8_t data[32], max_mqtt_
   out->serial[10] = 0; out->valid = 1;
   return 1;
 }
+/* Original device C record: fixed DataFlash header, then the common 18-byte
+ * C-message header. Only exact address matches may supply device metadata. */
+static inline uint8_t max_mqtt_decode_device_identity(const uint8_t data[32], max_mqtt_device_identity_t *out)
+{
+  static const uint8_t header[8] = {1,1,0,255,255,255,0,32};
+  uint8_t i;
+  memset(out, 0, sizeof(*out));
+  if (memcmp(data, header, 8) || data[8] < 18 || data[12] < 1 || data[12] > 5) return 0;
+  for (i = 0; i < 10; ++i) {
+    uint8_t c = data[16 + i];
+    if (i < 3 ? (c < 'A' || c > 'Z') : (c < '0' || c > '9')) return 0;
+  }
+  out->address = ((uint32_t)data[9] << 16) | ((uint32_t)data[10] << 8) | data[11];
+  if (!out->address || out->address == 0xffffff) { out->address = 0; return 0; }
+  memcpy(out->serial, data + 16, 10); out->serial[10] = 0;
+  out->type = data[12]; out->firmware = data[14];
+  return 1;
+}
 #endif

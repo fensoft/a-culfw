@@ -13,6 +13,12 @@
 #include "display.h"
 #include "stringfunc.h"
 #include "mqtt_config.h"
+#include "led.h"
+void max_mqtt_battery_led(uint8_t active)
+{
+  if (active) LED3_ON();
+  else LED3_OFF();
+}
 #include "max_mqtt_identity.h"
 void max_mqtt_identity(max_mqtt_identity_t *identity)
 {
@@ -24,6 +30,14 @@ void max_mqtt_identity(max_mqtt_identity_t *identity)
     if (flash_read_only(MQTT_CUBE_IDENTITY_OFFSET, 0, data)) max_mqtt_decode_identity(data, &stored);
   }
   *identity = stored;
+}
+uint8_t max_mqtt_device_identity(max_mqtt_device_identity_t *identity)
+{
+  static uint16_t page = 6; /* Skip current firmware settings banks. */
+  uint8_t data[32];
+  uint32_t offset = (uint32_t)page * 264;
+  if (++page == 2048) page = 6;
+  return flash_read_only(offset, 0, data) && max_mqtt_decode_device_identity(data, identity);
 }
 uint32_t max_mqtt_now(void)
 {

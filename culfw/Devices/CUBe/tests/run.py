@@ -10,6 +10,13 @@ compiler = sys.argv[1:] or ["cc"]
 if compiler == ["--zig"]:
     import ziglang
     compiler = [str(Path(ziglang.__file__).with_name("zig.exe" if sys.platform == "win32" else "zig")), "cc"]
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        assert key not in result, f"Duplicate JSON key: {key}"
+        result[key] = value
+    return result
+
 with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
     for name, flags in (("cdc", []), ("identity", []), ("settings", []), ("transport", []), ("bridge", []), ("bridge", ["-DNO_CREDITS"]), ("transport", ["-DTEST_WITHOUT_HA"]), ("bridge", ["-DTEST_WITHOUT_HA"])):
         binary = Path(folder) / (name + (".exe" if sys.platform == "win32" else ""))
@@ -27,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
                 print(line)
                 continue
             topic, payload = line.split("\t", 1)
-            data = json.loads(payload)
+            data = json.loads(payload, object_pairs_hook=unique_object)
             if topic.endswith("/config"):
                 assert "avty_t" in data or "availability" in data, topic
                 configs[topic] = data
@@ -41,7 +48,12 @@ with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
             assert "homeassistant/climate/max_445566/config" not in configs
             assert "homeassistant/sensor/max_112233_valve_position/config" not in configs
             assert "homeassistant/binary_sensor/max_445566_window/config" in configs
-            assert len(configs) == 83, len(configs)
+            for component, key in (("select", "display_mode"), ("text", "vacation"), ("button", "forget")):
+                owner = "112233" if key == "display_mode" else "ABCDEF"
+                assert f"homeassistant/{component}/max_{owner}_{key}/config" in configs
+            assert "homeassistant/select/max_ABCDEF_boost_duration/config" in configs
+            assert "homeassistant/select/max_ABCDEF_display_mode/config" not in configs
+            assert "homeassistant/switch/max_bridge_filter/config" in configs
             battery_count = configs["homeassistant/sensor/max_bridge_low_battery_devices/config"]
             assert battery_count["stat_t"] == "max/bridge/info"
             assert battery_count["val_tpl"] == "{{ value_json.low_battery_devices }}"
@@ -49,8 +61,18 @@ with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
             bridge = configs["homeassistant/sensor/max_bridge_max_radio_address/config"]
             assert bridge["val_tpl"] == "{{ value_json.max_radio_address }}"
             assert bridge["dev"]["cns"] == [["mac", "00:11:22:33:44:55"]]
-            assert bridge["dev"]["sw"] == "maxcube2ha-mqtt-5"
+            assert bridge["dev"]["sw"] == "maxcube2ha-mqtt-9"
             assert bridge["dev"]["serial_number"] == "NKF0015744"
             assert "homeassistant/sensor/max_bridge_serial_number/config" in configs
             assert configs["homeassistant/sensor/max_bridge_ip_address/config"]["stat_t"] == "max/bridge/info"
+            # HA 2026.11 validates the cached text again when availability changes.
+            # Unknown configuration and an unset alias must satisfy discovery too.
+            for owner, suffix in (("ABCDEF", "name"), ("ABCDEF", "config_temperatures"), ("ABCDEF", "config_valve")):
+                config = configs[f"homeassistant/text/max_{owner}_{suffix}/config"]
+                assert config["stat_t"] == "~/attributes"
+                for availability in ("offline", "online", "online"):
+                    cached_state = ""
+                    assert config["min"] <= len(cached_state) <= config["max"], (suffix, availability)
+            for key in ("hide_week_profiles", "hide_advanced_settings", "hide_device_settings"):
+                assert f"homeassistant/switch/max_bridge_{key}/config" in configs
             print(f"{len(configs)} discovery payloads validated as JSON")

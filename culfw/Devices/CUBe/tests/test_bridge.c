@@ -1,10 +1,25 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+static char *checked_json_concat(char *destination, const char *source, const char *file, int line);
+#define strcat(destination,source) checked_json_concat(destination,source,__FILE__,__LINE__)
 #include "../../../clib/max_mqtt.c"
+#undef strcat
+static char *checked_json_concat(char *destination, const char *source, const char *file, int line)
+{
+  if (destination == json) {
+    if (strlen(destination) + strlen(source) >= sizeof(json)) {
+      fprintf(stderr,"JSON overflow %s:%d: %u + %u >= %u\n",file,line,(unsigned)strlen(destination),(unsigned)strlen(source),(unsigned)sizeof(json));
+      assert(0);
+    }
+  }
+  return strcat(destination,source);
+}
 
 volatile uint32_t ticks;
 static uint32_t utc_clock;
+static uint8_t battery_led;
+void max_mqtt_battery_led(uint8_t active) { battery_led = active; }
 uint32_t max_mqtt_now(void) { return utc_clock; }
 void max_mqtt_set_clock(uint32_t utc) { utc_clock=utc; }
 const mqtt_settings_t *mqtt_settings_active(void)
@@ -19,6 +34,11 @@ void max_mqtt_identity(max_mqtt_identity_t *identity)
   identity->radio_address=0x123456; identity->valid=1;
   strcpy(identity->serial,"NKF0015744");
 }
+static max_mqtt_device_identity_t flash_device;
+uint8_t max_mqtt_device_identity(max_mqtt_device_identity_t *identity)
+{
+  *identity = flash_device; return identity->address != 0;
+}
 void max_mqtt_network(max_mqtt_network_t *network)
 {
   static const max_mqtt_network_t value={
@@ -28,12 +48,12 @@ void max_mqtt_network(max_mqtt_network_t *network)
 }
 uint16_t credit_10ms=3600;
 static int enabled=1, busy, transmissions;
-static char last_command[40], published_topic[128], published_payload[2048];
+static char last_command[70], published_topic[128], published_payload[4608];
 uint8_t mqtt_online(void) { return enabled; }
 uint8_t mqtt_publish(const char *t, const char *p)
 {
   if(busy) return 0;
-  assert(strlen(p)<1800);
+  assert(strlen(p)<sizeof(json));
 #ifndef HAS_MQTT_HA
   assert(strncmp(t,"homeassistant/",14));
 #endif
@@ -42,6 +62,7 @@ uint8_t mqtt_publish(const char *t, const char *p)
   if(*p=='{') printf("%s\t%s\n",t,p);
   return 1;
 }
+uint8_t mqtt_publish_event(const char *t, const char *p) { return mqtt_publish(t,p); }
 void moritz_func(char *s) { strcpy(last_command,s); if(s[1]=='s') ++transmissions; }
 static void frame(uint8_t type, uint32_t src, const uint8_t *data, uint8_t len)
 {
@@ -164,11 +185,20 @@ static void advanced_tests(void)
   max_mqtt_identity(&gateway_identity);
   puts("advanced bridge OK");
 }
+
+#include "test_advanced.inc"
+#include "test_visibility.inc"
+#include "test_groups.inc"
+
 int main(void)
 {
   uint8_t radiator[]={0x81,42,43,0,215}, wall[]={0,0,40,1,12};
   uint8_t contact[]={0xc2}, empty[]={0}, vacation[]={2,10,40,1,255,0};
   device_t *d;
+  assert(hide_week_profiles && hide_advanced_settings && hide_device_settings);
+  /* Existing explicit preferences override fresh-install defaults, including OFF. */
+  max_mqtt_message("max/bridge/options","{\"hide_week_profiles\":0,\"hide_advanced_settings\":0,\"hide_device_settings\":0}");
+  assert(!hide_week_profiles && !hide_advanced_settings && !hide_device_settings && options_loaded);
   max_mqtt_init(); assert(!strcmp(last_command,"Za123456"));
   frame(0x60,0xabcdef,radiator,5);
   d=find(0xabcdef); assert(count==1 && d && d->actual==215 && d->target==43);
@@ -182,9 +212,9 @@ int main(void)
     max_mqtt_network(&network);
     d->available=0; /* Keep the last known battery warning for offline devices. */
     bridge_info(&network); assert(strstr(json,"\"low_battery_devices\":2,"));
-    d->state_known=0;
+    d->state_known=0; d->battery_known=0;
     bridge_info(&network); assert(strstr(json,"\"low_battery_devices\":1,"));
-    d->state_known=1;
+    d->state_known=1; d->battery_known=1;
     radiator[0]&=127; frame(0x60,0xabcdef,radiator,5);
     bridge_info(&network); assert(strstr(json,"\"low_battery_devices\":1,"));
     contact[0]&=127; frame(0x30,0x445566,contact,1);
@@ -205,7 +235,7 @@ int main(void)
   assert(radio_count==1 && radio[0].data[11]==(0x40|43));
   assert(radio[0].data[10]==3 && radio[0].data[2]==4);
   assert(d->target==43); /* commands do not fabricate confirmed state */
-  { const char *invalid[]={"nan","inf","21.25","31","-1","20x","99999999","", "4.5"};
+  { const char *invalid[]={"nan","inf","21.25","31","-1","20x","99999999",""};
     unsigned int i; for(i=0;i<sizeof(invalid)/sizeof(*invalid);++i)
       max_mqtt_message("max/ABCDEF/set",invalid[i]);
   }
@@ -224,7 +254,7 @@ int main(void)
   max_mqtt_message("max/ABCDEF/mode/set","off");
   assert(radio[radio_head].data[11]==0x49);
   max_mqtt_message("max/ABCDEF/preset/set","boost");
-  assert(radio[(radio_head+1)%RADIO_QUEUE].data[11]==(0xc0|43));
+  assert(radio[(radio_head+1)%RADIO_QUEUE].data[11]==0xc0);
   radio_task();
   { uint8_t ack[12]={11,0,0,2,0xab,0xcd,0xef,0x12,0x34,0x56,0,0};
     ack[1]=radio[radio_head].data[1]; max_mqtt_receive(ack,180);
@@ -232,7 +262,7 @@ int main(void)
   }
   radio_count=0;
   max_mqtt_message("max/bridge/pair/set","PRESS");
-  frame(0,0x111111,empty,1); assert(radio_count==1 && radio[radio_head].data[0]==14);
+  frame(0,0xabcdef,(const uint8_t[]){0x11,1,0,'K','E','Q','0','1','2','3','4','5','6'},13); assert(radio_count==1 && radio[radio_head].data[0]==14);
   radio_count=0; ticks+=125*61;
   frame(0,0x222222,empty,1); assert(!radio_count);
 #ifdef HAS_MQTT_HA
@@ -247,6 +277,9 @@ int main(void)
   publish_state(find(0x445566));
   assert(strstr(published_payload,"\"window\":\"open\"") && strstr(published_payload,"\"rf_error\":true"));
   advanced_tests();
+  new_feature_tests();
+  visibility_and_battery_tests();
+  group_partner_tests();
   puts("bridge OK");
   return 0;
 }

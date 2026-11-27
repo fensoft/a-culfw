@@ -6,7 +6,7 @@ static const char *const day_names[7] = {
 };
 static const char *const command_states[] = {
   "idle", "pending", "sent", "acknowledged", "rejected", "timeout", "queue_full",
-  "invalid", "configuration_unknown", "busy", "saved", "clock_unset", "identity_unavailable"
+  "invalid", "configuration_unknown", "busy", "saved", "clock_unset", "identity_unavailable", "waiting_credits", "queue_expired"
 };
 
 static void command_status(device_t *d, uint8_t state)
@@ -68,7 +68,7 @@ static void extended_receive(device_t *d, const uint8_t *p)
   d->seen = 1; d->last_tick = ticks; d->last_seen = max_mqtt_now();
   d->last_destination = dest; d->meta_dirty = 1;
   if (!d->available) { d->available = 1; d->availability_dirty = 1; }
-  if (dest && dest != GATEWAY && dest != d->address) {
+  if (dest && dest != GATEWAY && dest != d->address && dest != d->last_controller) {
     link = peer(d, dest, 1);
     if (link) {
       if (!link->observed) { link->observed = 1; d->registry_dirty = 1; }
@@ -239,12 +239,19 @@ static void command_complete(radio_t *r, uint8_t result)
       }
     }
   }
+  if (result == 3) advanced_complete(d, p);
+  else if (p[3] == 0x20 || p[3] == 0x21) {
+    peer_t *link = peer(d, address(p + 11), 0);
+    if (link && link->counter == p[1]) { link->requested = 0; link->acknowledged = 0; }
+  }
+  if (p[3] == 0x12) d->valve_pending = 0;
+  if (p[3] == 0x82) d->display_pending = 0;
   if (p[3] == 0x11) d->config_pending = 0;
   if (p[3] == 0x10 && d->week_pending) {
-    if (result != 3) d->week_failed = 1;
+    if (result != 3 && !d->week_failed) d->week_failed = result;
     if (d->week_parts) --d->week_parts;
     if (!d->week_parts) {
-      d->profile_status[d->week_day] = d->week_failed ? 5 : 3;
+      d->profile_status[d->week_day] = d->week_failed ? d->week_failed : 3;
       if (!d->week_failed) {
         memcpy(d->week[d->week_day], d->pending_week, PROFILE_BYTES);
         d->week_known |= 1 << d->week_day;
@@ -255,7 +262,7 @@ static void command_complete(radio_t *r, uint8_t result)
     }
   }
   if (r->report && d->sequence == r->sequence && r->last_part) {
-    command_status(d, p[3] == 0x10 && d->week_failed ? 5 : result);
+    command_status(d, p[3] == 0x10 && d->week_failed ? d->week_failed : result);
   }
   d->meta_dirty = 1;
 }
@@ -298,6 +305,8 @@ static void time_payload(uint32_t utc, uint8_t *out)
   out[3] = n | ((m & 12) << 4); out[4] = s | ((m & 3) << 6);
 }
 
+#include "max_mqtt_advanced.inc"
+
 static uint8_t extended_message(device_t *d, const char *suffix, const char *payload)
 {
   static const char *const fields[7] = {"comfort_temp", "eco_temp", "max_temp", "min_temp",
@@ -316,15 +325,16 @@ static uint8_t extended_message(device_t *d, const char *suffix, const char *pay
     for (i = 0; i < count; ++i) { devices[i].sync_due = 1; devices[i].meta_dirty = 1; }
     return 1;
   }
+  if (advanced_message(d, suffix, payload)) return 1;
   if (!strcmp(suffix, "/name/set")) {
     size_t len = strlen(payload), j;
-    if (!len || len >= sizeof(d->name)) { command_status(d, 7); return 1; }
+    if (len >= sizeof(d->name)) { command_status(d, 7); return 1; }
     for (j = 0; j < len; ++j) if ((unsigned char)payload[j] < 32) { command_status(d, 7); return 1; }
-    strcpy(d->name, payload); d->discovery = 0; d->registry_dirty = 1;
+    strcpy(d->name, payload); group_metadata_changed(); d->discovery = 0; d->registry_dirty = 1;
     begin_command(d, "rename"); command_status(d, 10); return 1;
   }
   if (!strcmp(suffix, "/time/set")) {
-    if (d->kind == 3) { command_status(d, 7); return 1; }
+    if (d->kind >= 3) { command_status(d, 7); return 1; }
     if (strcmp(payload, "PRESS")) { command_status(d, 7); return 1; }
     begin_command(d, "time_sync"); d->sync_due = 1;
     if (!max_mqtt_now()) command_status(d, 11);
@@ -340,7 +350,8 @@ static uint8_t extended_message(device_t *d, const char *suffix, const char *pay
     memcpy(partner_id, payload, 6); partner_id[6] = 0; partner_addr = parse_address(partner_id);
     partner_device = find(partner_addr);
     if (length == 8 && payload[6] == ':' && payload[7] >= '1' && payload[7] <= '5') partner_type = payload[7] - '0';
-    else if (length == 6 && partner_device) partner_type = partner_device->kind == 1 ? 1 : partner_device->kind == 2 ? 3 : 4;
+    else if (length == 6 && partner_device) partner_type = partner_device->device_type ? partner_device->device_type :
+        partner_device->kind == 1 ? 1 : partner_device->kind == 2 ? 3 : partner_device->kind == 3 ? 4 : 5;
     if (!partner_addr || partner_addr == d->address || !partner_type) { command_status(d, 7); return 1; }
     if (!strcmp(suffix, "/link/set") && !peer(d, partner_addr, 0)) {
       uint8_t free_slots = 0;
@@ -349,15 +360,19 @@ static uint8_t extended_message(device_t *d, const char *suffix, const char *pay
     }
     data[0] = partner_addr >> 16; data[1] = partner_addr >> 8; data[2] = partner_addr; data[3] = partner_type;
     begin_command(d, suffix[1] == 'l' ? "link" : "unlink");
-    queue_packet(d->address, d->group, suffix[1] == 'l' ? 0x20 : 0x21, data, 4);
+    {
+      peer_t *link = peer(d, partner_addr, 1);
+      uint8_t slot = queue_packet(d->address, d->group, suffix[1] == 'l' ? 0x20 : 0x21, data, 4);
+      if (slot && link) { link->requested = 1; link->removed = suffix[1] != 'l'; link->acknowledged = 0; link->counter = radio[slot - 1].data[1]; }
+    }
     return 1;
   }
   if (!strcmp(suffix, "/group_id/set")) {
     int group = integer(payload, 255);
     if (group < 0) { command_status(d, 7); return 1; }
-    data[0] = group; begin_command(d, "group_id"); queue_packet(d->address, d->group, 0x22, data, 1); return 1;
+    data[0] = group; begin_command(d, "group_id"); queue_packet(d->address, d->group, group ? 0x22 : 0x23, data, 1); return 1;
   }
-  if (d->kind == 3) return 0;
+  if (d->kind >= 3) return 0;
   if (!strncmp(suffix, "/week_profile/", 14)) {
     const char *day = suffix + 14;
     uint8_t points, slot;
@@ -418,7 +433,8 @@ static uint8_t extended_message(device_t *d, const char *suffix, const char *pay
 /* Versioned, checksummed binary snapshots, hex encoded for a dedicated retained
  * namespace. They contain confirmed configuration only, never pending commands.
  */
-#define REGISTRY_BYTES (1 + 3 + 1 + 1 + 32 + 1 + 7 + 1 + 7 * PROFILE_BYTES + PEER_COUNT * 9 + 4 + 2)
+#define REGISTRY_V1_BYTES (1 + 3 + 1 + 1 + 32 + 1 + 7 + 1 + 7 * PROFILE_BYTES + PEER_COUNT * 9 + 4 + 2)
+#define REGISTRY_BYTES (REGISTRY_V1_BYTES + 19)
 static uint16_t registry_crc(const uint8_t *p, unsigned int len)
 {
   uint16_t crc = 0xffff;
@@ -438,7 +454,7 @@ static void registry_pack(device_t *d, char *out)
   uint16_t crc;
   const char *hex = "0123456789ABCDEF";
   unsigned int j;
-  *p++ = 1; put_address(p, d->address); p += 3;
+  *p++ = 2; put_address(p, d->address); p += 3;
   *p++ = d->kind; *p++ = d->group;
   memcpy(p, d->name, 32); p += 32;
   *p++ = d->config_known; memcpy(p, d->temps, 7); p += 7;
@@ -446,10 +462,13 @@ static void registry_pack(device_t *d, char *out)
   for (i = 0; i < PEER_COUNT; ++i) {
     peer_t *link = &d->peers[i];
     put_address(p, link->address); p += 3;
-    *p++ = link->observed | (link->configured << 1); *p++ = link->type;
+    *p++ = link->observed | (link->configured << 1) | (link->removed << 3) | (link->acknowledged << 4); *p++ = link->type;
     put32(p, link->seen); p += 4;
   }
   put32(p, d->last_seen); p += 4;
+  memcpy(p, d->valve_config, 4); p += 4; *p++ = d->valve_config_known;
+  *p++ = d->display_mode; *p++ = d->device_type; *p++ = d->firmware;
+  memcpy(p, d->serial, 11); p += 11;
   crc = registry_crc(data, REGISTRY_BYTES - 2); *p++ = crc >> 8; *p = crc;
   for (j = 0; j < REGISTRY_BYTES; ++j) { out[j * 2] = hex[data[j] >> 4]; out[j * 2 + 1] = hex[data[j] & 15]; }
   out[REGISTRY_BYTES * 2] = 0;
@@ -460,20 +479,21 @@ static void restore_registry(const char *name, const char *payload)
   uint32_t addr = parse_address(name);
   uint16_t crc;
   device_t restored, *d, *existing = find(addr);
-  unsigned int j;
+  unsigned int j, bytes = strlen(payload) / 2;
   if (!addr || addr == GATEWAY || (existing && existing->registry_loaded) ||
-      (!existing && count >= MQTT_MAX_DEVICES) || strlen(payload) != REGISTRY_BYTES * 2) return;
-  for (j = 0; j < REGISTRY_BYTES; ++j) {
+      (!existing && count >= MQTT_MAX_DEVICES) || (strlen(payload) != REGISTRY_BYTES * 2 && strlen(payload) != REGISTRY_V1_BYTES * 2)) return;
+  for (j = 0; j < bytes; ++j) {
     int a = hex_digit(payload[j * 2]), b = hex_digit(payload[j * 2 + 1]);
     if (a < 0 || b < 0) return;
     data[j] = (a << 4) | b;
   }
-  crc = registry_crc(data, REGISTRY_BYTES - 2);
-  if (data[REGISTRY_BYTES - 2] != (crc >> 8) || data[REGISTRY_BYTES - 1] != (crc & 255)) return;
-  if (*p++ != 1 || address(p) != addr) return;
+  crc = registry_crc(data, bytes - 2);
+  if (data[bytes - 2] != (crc >> 8) || data[bytes - 1] != (crc & 255)) return;
+  if (!((data[0] == 1 && bytes == REGISTRY_V1_BYTES) || (data[0] == 2 && bytes == REGISTRY_BYTES))) return;
+  ++p; if (address(p) != addr) return;
   p += 3; memset(&restored, 0, sizeof(restored)); d = &restored; d->address = addr;
   d->kind = *p++; d->group = *p++;
-  if (d->kind < 1 || d->kind > 3 || !memchr(p, 0, 32)) return;
+  if (d->kind < 1 || d->kind > 4 || !memchr(p, 0, 32)) return;
   memcpy(d->name, p, 32); p += 32;
   for (i = 0; i < strlen(d->name); ++i) if ((unsigned char)d->name[i] < 32) return;
   d->config_known = *p++; memcpy(d->temps, p, 7); p += 7;
@@ -485,12 +505,23 @@ static void restore_registry(const char *name, const char *payload)
   for (i = 0; i < PEER_COUNT; ++i) {
     peer_t *link = &d->peers[i];
     link->address = address(p); p += 3;
-    if (*p > 3) return;
+    if (*p > 31) return;
+    link->removed = (*p >> 3) & 1; link->acknowledged = (*p >> 4) & 1;
     link->observed = *p & 1; link->configured = (*p++ >> 1) & 1; link->type = *p++;
     link->seen = get32(p); p += 4;
     if (link->type > 5 || (link->configured && (!link->address || !link->type))) return;
   }
-  d->last_seen = get32(p);
+  d->last_seen = get32(p); p += 4;
+  if (bytes == REGISTRY_BYTES) {
+    memcpy(d->valve_config, p, 4); p += 4; d->valve_config_known = *p++;
+    d->display_mode = *p++; d->device_type = *p++; d->firmware = *p++;
+    if (d->valve_config_known > 1 || (d->valve_config_known && !valid_valve(d->valve_config)) ||
+        d->display_mode > 2 || d->device_type > 5 || !memchr(p, 0, 11)) return;
+    memcpy(d->serial, p, 11);
+    for (i = 0; i < strlen(d->serial); ++i)
+      if (!((d->serial[i] >= 'A' && d->serial[i] <= 'Z') || (d->serial[i] >= '0' && d->serial[i] <= '9'))) return;
+    if (d->serial[0] && strlen(d->serial) != 10) return;
+  }
   d->week_publish = d->week_known;
   d->meta_dirty = d->availability_dirty = 1;
   d->registry_loaded = 1;
@@ -509,13 +540,19 @@ static void restore_registry(const char *name, const char *payload)
       peer_t *link = peer(existing, d->peers[i].address, 1);
       if (link) {
         link->configured = d->peers[i].configured; link->type = d->peers[i].type;
-        link->observed |= d->peers[i].observed;
+        link->observed |= d->peers[i].observed; link->removed = d->peers[i].removed; link->acknowledged = d->peers[i].acknowledged;
         if (!link->seen) link->seen = d->peers[i].seen;
       }
     }
+    if (!existing->valve_config_known && !existing->valve_pending) {
+      memcpy(existing->valve_config, d->valve_config, 4); existing->valve_config_known = d->valve_config_known;
+    }
+    if (!existing->display_mode && !existing->display_pending) existing->display_mode = d->display_mode;
+    if (!existing->serial[0]) { memcpy(existing->serial, d->serial, 11); existing->firmware = d->firmware; existing->device_type = d->device_type; }
     existing->registry_loaded = existing->meta_dirty = 1;
     existing->discovery = 0; existing->week_publish = existing->week_known;
   } else devices[count++] = *d; /* Restored devices stay offline until fresh RF. */
+  group_metadata_changed();
 }
 
 #ifdef HAS_MQTT_HA
@@ -531,8 +568,9 @@ static uint8_t extended_discovery(device_t *d)
   uint8_t index = d->discovery - 5;
   char suffix[40], field[96];
   const char *component = "sensor", *key;
-  if (index >= 23) return 0;
-  if (d->kind == 3 && index >= 7) { d->discovery = DISCOVERY_COUNT; return 1; }
+  if (index >= 23) return advanced_discovery(d);
+  if (d->discovery >= 28) return advanced_discovery(d);
+  if (d->kind >= 3 && index >= 7) { d->discovery = 28; return 1; }
   if (index >= 16) {
     key = day_names[index - 16]; component = "text";
     snprintf(suffix, sizeof(suffix), "_week_profile_%s", key);
@@ -540,7 +578,7 @@ static uint8_t extended_discovery(device_t *d)
     common(d, suffix, field, component);
     snprintf(field, sizeof(field), "\"cmd_t\":\"~/week_profile/%s/set\",\"stat_t\":\"~/week_profile/%s\",", key, key);
     strcat(json, field);
-    strcat(json, "\"min\":1,\"max\":220,\"mode\":\"text\",\"ent_cat\":\"config\"}");
+    strcat(json, "\"min\":0,\"max\":220,\"mode\":\"text\",\"ent_cat\":\"config\"}");
   } else {
     key = suffixes[index];
     if (index == 2 || index >= 9) component = "number";
@@ -560,7 +598,7 @@ static uint8_t extended_discovery(device_t *d)
       if (index == 4 || index == 8) {
         snprintf(field, sizeof(field), "\"stat_t\":\"~/attributes\",\"val_tpl\":\"{{ value_json.%s }}\",", key); strcat(json, field);
       }
-      strcat(json, index == 4 ? "\"min\":1,\"max\":31," : "\"min\":1,\"max\":100,");
+      strcat(json, index == 4 ? "\"min\":0,\"max\":31," : "\"min\":0,\"max\":100,");
       strcat(json, "\"mode\":\"text\",\"ent_cat\":\"config\"}");
     } else {
       snprintf(field, sizeof(field), "\"cmd_t\":\"~/%s/set\",\"stat_t\":\"~/attributes\",", key); strcat(json, field);
@@ -571,17 +609,67 @@ static uint8_t extended_discovery(device_t *d)
       strcat(json, "\"ent_cat\":\"config\"}");
     }
   }
-  if (!mqtt_publish(topic, json)) return 0;
+  if (!publish_discovery(d)) return 0;
   ++d->discovery; return 1;
 }
 
 #endif /* HAS_MQTT_HA */
 
+static void group_metadata_changed(void)
+{
+  uint8_t i;
+  for (i = 0; i < count; ++i) devices[i].meta_dirty = 1;
+}
+static uint8_t same_group(const device_t *d, const device_t *other)
+{
+  return other && other != d && !other->forget_step && d->group && other->group == d->group;
+}
+static void append_partners(device_t *d)
+{
+  uint8_t i, members = 0, first = 1, compact;
+  char part[384], id[7], name[64], named[80];
+  for (i = 0; i < count; ++i) if (same_group(d, &devices[i])) ++members;
+  /* Keep every address even in a 64-device group. Large lists omit duplicate
+   * names; their addresses still identify the original HA devices. */
+  compact = members > 8;
+  snprintf(part, sizeof(part), "\"same_group_count\":%u,\"partners\":[", members); strcat(json, part);
+  for (i = 0; i < PEER_COUNT; ++i) {
+    peer_t *link = &d->peers[i]; device_t *other;
+    if (!link->address || link->address == d->address) continue;
+    other = find(link->address); device_id(id, link->address); *named = 0;
+    if (!compact) {
+      if (other && other->name[0]) json_escape(name, other->name);
+      else snprintf(name, sizeof(name), "MAX! %s", id);
+      snprintf(named, sizeof(named), "\"name\":\"%s\",", name);
+    }
+    snprintf(part, sizeof(part), "%s{\"address\":\"%s\",%s\"same_group\":%s,\"observed\":%s,\"configured\":%s,"
+        "\"requested\":%s,\"remove_requested\":%s,\"acknowledged\":%s,\"type\":%u,\"last_seen_unix\":%u}",
+        first ? "" : ",", id, named, same_group(d, other) ? "true" : "false", link->observed ? "true" : "false",
+        link->configured ? "true" : "false", link->requested ? "true" : "false", (link->requested && link->removed) ? "true" : "false",
+        link->acknowledged ? "true" : "false", link->type, (unsigned int)link->seen);
+    strcat(json, part); first = 0;
+  }
+  for (i = 0; i < count; ++i) {
+    device_t *other = &devices[i];
+    if (!same_group(d, other) || peer(d, other->address, 0)) continue;
+    device_id(id, other->address); *named = 0;
+    if (!compact) {
+      if (other->name[0]) json_escape(name, other->name);
+      else snprintf(name, sizeof(name), "MAX! %s", id);
+      snprintf(named, sizeof(named), "\"name\":\"%s\",", name);
+    }
+    /* No observed/configured/acknowledged claims for an inferred group member. */
+    snprintf(part, sizeof(part), "%s{\"address\":\"%s\",%s\"same_group\":true}", first ? "" : ",", id, named);
+    strcat(json, part); first = 0;
+  }
+  strcat(json, "],");
+}
+
 static void attributes(device_t *d)
 {
   static const char *const keys[7] = {"comfort_temp", "eco_temp", "max_temp", "min_temp", "measurement_offset", "window_open_temp", "window_open_duration"};
-  uint8_t i, first = 1;
-  char name[64], stamp[24], dest[7], config[96], v[12], part[240];
+  uint8_t i;
+  char name[64], stamp[24], dest[7], config[96], v[12], part[384];
   json_escape(name, d->name);
   device_id(dest, d->last_destination);
   if (d->last_seen) iso_time(d->last_seen, stamp);
@@ -601,27 +689,18 @@ static void attributes(device_t *d)
     else half_string(v, i == 4 ? (int)d->temps[i] - 7 : d->temps[i]);
     snprintf(part, sizeof(part), "\"%s\":%s,", keys[i], v); strcat(json, part);
   }
-  strcat(json, "\"partners\":[");
-  for (i = 0; i < PEER_COUNT; ++i) {
-    peer_t *link = &d->peers[i];
-    device_t *partner_device;
-    char partner_name[64];
-    if (!link->address) continue;
-    device_id(dest, link->address);
-    partner_device = find(link->address);
-    if (partner_device && partner_device->name[0]) json_escape(partner_name, partner_device->name);
-    else snprintf(partner_name, sizeof(partner_name), "MAX! %s", dest);
-    snprintf(part, sizeof(part), "%s{\"address\":\"%s\",\"name\":\"%s\",\"observed\":%s,\"configured\":%s,\"type\":%u,\"last_seen_unix\":%u}",
-        first ? "" : ",", dest, partner_name, link->observed ? "true" : "false", link->configured ? "true" : "false", link->type, (unsigned int)link->seen);
-    first = 0; strcat(json, part);
+  advanced_attributes(d);
+  if (!hide_advanced_settings) append_partners(d);
+  if (!hide_week_profiles) {
+    strcat(json, "\"week_profile_status\":{");
+    for (i = 0; i < 7; ++i) {
+      snprintf(part, sizeof(part), "%s\"%s\":\"%s\"", i ? "," : "", day_names[i],
+          d->profile_status[i] ? command_states[d->profile_status[i]] : (d->week_known & (1 << i)) ? "stored" : "unknown");
+      strcat(json, part);
+    }
+    strcat(json, "},");
   }
-  strcat(json, "],\"week_profile_status\":{");
-  for (i = 0; i < 7; ++i) {
-    snprintf(part, sizeof(part), "%s\"%s\":\"%s\"", i ? "," : "", day_names[i],
-        d->profile_status[i] ? command_states[d->profile_status[i]] : (d->week_known & (1 << i)) ? "stored" : "unknown");
-    strcat(json, part);
-  }
-  strcat(json, "}}");
+  json[strlen(json) - 1] = '}';
 }
 
 static uint8_t publish_extended(device_t *d)
@@ -629,6 +708,12 @@ static uint8_t publish_extended(device_t *d)
   char id[7];
   uint8_t i;
   device_id(id, d->address);
+  if (d->event_pending) {
+    snprintf(topic, sizeof(topic), PREFIX "/%s/event", id);
+    snprintf(json, sizeof(json), "{\"event_type\":\"%s\",\"sequence\":%u}", d->button_value == 1 ? "auto" : d->button_value == 0 ? "eco" : "unknown", d->button_sequence);
+    if (mqtt_publish_event(topic, json)) d->event_pending = 0;
+    return 1;
+  }
   if (d->availability_dirty) {
     snprintf(topic, sizeof(topic), PREFIX "/%s/availability", id);
     if (mqtt_publish(topic, d->available ? "online" : "offline")) d->availability_dirty = 0;
@@ -647,7 +732,8 @@ static uint8_t publish_extended(device_t *d)
     return 1;
   }
   for (i = 0; i < 7; ++i) if (d->week_publish & (1 << i)) {
-    profile_string(d->week[i], json);
+    if (!hide_week_profiles && (d->week_known & (1 << i))) profile_string(d->week[i], json);
+    else *json = 0;
     snprintf(topic, sizeof(topic), PREFIX "/%s/week_profile/%s", id, day_names[i]);
     if (mqtt_publish(topic, json)) d->week_publish &= ~(1 << i);
     return 1;
@@ -659,11 +745,21 @@ static void extensions_task(void)
 {
   uint8_t i;
   uint32_t now = max_mqtt_now();
+  expire_observations();
+  {
+    static uint8_t previous = 255, previous_known = 255;
+    uint8_t known, low = battery_count(&known);
+    if (low != previous || known != previous_known) {
+      max_mqtt_battery_led(low != 0); previous = low; previous_known = known;
+      bridge_info_dirty = 1; /* Keep the MQTT count in step with the physical LED. */
+    }
+  }
   uint8_t diagnostics_due = (uint32_t)(ticks - diagnostic_tick) >= 125UL * 60;
   if (diagnostics_due) diagnostic_tick = ticks;
   for (i = 0; i < count; ++i) {
     device_t *d = &devices[i];
-    uint32_t timeout = d->kind == 3 ? MQTT_CONTACT_TIMEOUT : MQTT_THERMOSTAT_TIMEOUT;
+    if (d->reset_cleanup) { cancel_device_commands(d); d->reset_cleanup = 0; }
+    uint32_t timeout = d->kind >= 3 ? MQTT_CONTACT_TIMEOUT : MQTT_THERMOSTAT_TIMEOUT;
     uint8_t available = d->seen && (uint32_t)(ticks - d->last_tick) / 125 < timeout;
     if (available != d->available) { d->available = available; d->availability_dirty = 1; }
     if (now && d->seen && !d->last_seen) {
@@ -671,7 +767,7 @@ static void extensions_task(void)
       if (now > age) { d->last_seen = now - age; d->meta_dirty = 1; }
     }
     if (diagnostics_due) d->meta_dirty = 1;
-    if (d->kind != 3 && now && d->available && (d->sync_due || !d->last_sync || now - d->last_sync >= 86400UL) &&
+    if (!d->forget_step && !device_resetting(d) && d->kind < 3 && now && d->available && (d->sync_due || !d->last_sync || now - d->last_sync >= 86400UL) &&
         radio_count < RADIO_QUEUE) {
       uint8_t payload[5];
       time_payload(now, payload);

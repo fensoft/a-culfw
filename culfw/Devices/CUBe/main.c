@@ -143,7 +143,9 @@ volatile unsigned int timestamp = 0;
 //------------------------------------------------------------------------------
 void USBDCallbacks_Resumed(void)
 {
+#ifndef HAS_MQTT
   LED3_ON();
+#endif
   USBState = STATE_RESUME;
 }
 
@@ -152,7 +154,9 @@ void USBDCallbacks_Resumed(void)
 //------------------------------------------------------------------------------
 void USBDCallbacks_Suspended(void)
 {
+#ifndef HAS_MQTT
   LED3_OFF();
+#endif
   USBState = STATE_SUSPEND;
 }
 
@@ -594,7 +598,9 @@ int main(void)
       case 'd':
         puts("USB disconnect\n\r");
         USBD_Disconnect();
+#ifndef HAS_MQTT
         LED3_OFF();
+#endif
         break;
       case 'c':
         USBD_Connect();
@@ -637,7 +643,9 @@ int main(void)
                               DATABUFFERSIZE,
                               (TransferCallback) UsbDataReceived,
                               0);
+#ifndef HAS_MQTT
         LED3_ON();
+#endif
         USBState=STATE_RX;
       }
     }
