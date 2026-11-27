@@ -85,7 +85,7 @@ from `mqtt.local.h`; there is no local connection-settings template.
 Send one command per line, with no separator between the command and its value:
 
 ```text
-qmip10.68.69.5
+qmip192.168.1.xxx
 qmport1883
 qmuserYOUR_USERNAME
 qmpassYOUR_PASSWORD

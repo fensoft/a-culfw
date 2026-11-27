@@ -37,6 +37,24 @@ Alternative to SAM-BA on Linux: https://forum.fhem.de/index.php/topic,38404.msg3
 - Copy CUBE_BL.bin to the USB drive provided by the bootloader.
 - After a successful transfer, the Cube restarts and D1 flashes once per second.
 
-## MQTT / Home Assistant
+## Configuration over USB serial
 
-Native MQTT without TLS and Home Assistant discovery: [configuration and usage](MQTT.md).
+1. Connect USB and Ethernet, then let the firmware start normally.
+2. On Windows, open [KiTTY](https://www.9bis.net/kitty/?zone=en), select **Serial**
+   and the Cube's COM port from Device Manager (e.g. `COM4`). Disable flow control;
+   the baud rate does not matter for USB CDC.
+3. Replace the credentials below and send each command followed by Enter:
+
+   ```text
+   qmip192.168.1.xxx
+   qmport1883
+   qmuserYOUR_USERNAME
+   qmpassYOUR_PASSWORD
+   qmsave
+   ```
+
+Use no separator or quotes around values. For anonymous access, send `qmuser`
+and `qmpass` without values. `qmsave` applies and persists the settings; `qmshow`
+shows the pending configuration without revealing credentials.
+
+See [MQTT.md](MQTT.md) for more options.
