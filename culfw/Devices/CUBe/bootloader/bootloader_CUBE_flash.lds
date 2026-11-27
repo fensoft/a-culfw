@@ -54,6 +54,18 @@ SECTIONS
         *(.data.__malloc_sbrk_base)
         *(.data.__global_locale)
         . = ALIGN(4);
+    } >flash
+
+    /* Keep unwind tables ahead of the RAM initializers' flash load image. */
+    .ARM.extab : {
+        *(.ARM.extab* .gnu.linkonce.armextab.*)
+    } >flash
+
+    .ARM.exidx : {
+        __exidx_start = .;
+        *(.ARM.exidx*)
+        __exidx_end = .;
+        . = ALIGN(4);
         _efixed = .;
     } >flash
 

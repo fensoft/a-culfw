@@ -33,6 +33,7 @@
 
 
 #include <usb/device/massstorage/MSDLun.h>
+#include <string.h>
 #include <utility/trace.h>
 #include <usb/device/core/USBD.h>
 #include "flash/flashd.h"
@@ -299,7 +300,7 @@ __attribute__((optimize("Og"))) unsigned char LUN_Write(MSDLun        *lun,
         if((blockAddress>0x44) && binStart) {
           result=FLASHD_Write(writeaddress,writebuffer,lun->blockSize);
           TRACE_WARNING_WP("MSC flash: ");
-          fl=writeaddress;
+          fl=(unsigned char *)writeaddress;
           for (i=0;i<lun->blockSize;i++) {
             if (fl[i] != writebuffer[i]) break;
           }
