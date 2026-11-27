@@ -69,6 +69,10 @@ CFLAGS += $(patsubst %,-I%,$(EXTRAINCDIRS))
 CFLAGS += $(CSTANDARD)
 CFLAGS += -mcall-prologues
 
+# Keep the normal build as the default when including shared helper targets.
+.DEFAULT_GOAL := all
+include ../../modern-gcc.mk
+
 
 CPPFLAGS = -g$(DEBUG)
 CPPFLAGS += $(CPPDEFS)
