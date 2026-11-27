@@ -33,6 +33,7 @@
 
 
 #include <usb/device/massstorage/MSDLun.h>
+#include <stdint.h>
 #include <string.h>
 #include <utility/trace.h>
 #include <usb/device/core/USBD.h>
