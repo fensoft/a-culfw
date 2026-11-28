@@ -15,7 +15,7 @@
 #include "mqtt_settings.h"
 #include "../version.h"
 
-#define MAX_MQTT_VERSION "maxcube2ha-mqtt-11"
+#define MAX_MQTT_VERSION "maxcube2ha-mqtt-12"
 
 #define PREFIX MQTT_TOPIC_PREFIX
 #define DISCOVERY MQTT_DISCOVERY_PREFIX
@@ -23,7 +23,7 @@
 static max_mqtt_identity_t gateway_identity;
 #define GATEWAY gateway_identity.radio_address
 #define RADIO_QUEUE 8
-#define DISCOVERY_COUNT 47
+#define DISCOVERY_COUNT 48
 #define PEER_COUNT 4
 #define PROFILE_BYTES 26
 typedef struct {
@@ -304,6 +304,8 @@ void max_mqtt_message(const char *name, const char *payload)
   if (!strcmp(name, PREFIX "/bridge/filter/set")) {
     if (!strcmp(payload, "ON")) filter_enabled = 1;
     else if (!strcmp(payload, "OFF")) filter_enabled = 0;
+    else return;
+    options_loaded = options_dirty = 1;
     bridge_info_dirty = 1; return;
   }
   if (!strcmp(name, PREFIX "/bridge/pair/set")) {
@@ -550,8 +552,7 @@ static void radio_task(void)
 void max_mqtt_persisted(const char *name, const char *payload)
 {
   if (!strcmp(name, PREFIX "/bridge/options")) {
-    snprintf(json, sizeof(json), "{\"hide_week_profiles\":%u,\"hide_advanced_settings\":%u,\"hide_device_settings\":%u}",
-        hide_week_profiles, hide_advanced_settings, hide_device_settings);
+    pack_options(json, sizeof(json));
     if (!strcmp(json, payload)) options_dirty = 0;
   } else if (!strncmp(name, PREFIX "/bridge/devices/", sizeof(PREFIX "/bridge/devices/") - 1)) {
     const char *id = name + sizeof(PREFIX "/bridge/devices/") - 1;
@@ -601,7 +602,7 @@ void max_mqtt_task(void)
   }
   if (bridge_step()) return;
   if (options_dirty) {
-    snprintf(json, sizeof(json), "{\"hide_week_profiles\":%u,\"hide_advanced_settings\":%u,\"hide_device_settings\":%u}", hide_week_profiles, hide_advanced_settings, hide_device_settings);
+    pack_options(json, sizeof(json));
     mqtt_publish_persistent(PREFIX "/bridge/options", json);
     return;
   }

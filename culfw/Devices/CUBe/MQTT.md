@@ -305,11 +305,37 @@ use `sent`, since they do not provide an application acknowledgement.
 Set Device Name in Home Assistant, or publish a name to `max/<ID>/name/set`.
 Names are limited to 31 UTF-8 bytes. The device ID and entity unique IDs stay stable.
 
+Firmware v12 adds a **Room** text entity for every device. Set a room name in HA,
+or publish up to 31 characters to `max/<ID>/room` with **retain enabled** and
+QoS 1. This is broker-owned metadata: its command and state topic are the same,
+so no Cube RAM or flash is used and no radio command is sent. Room metadata
+remains editable when the device is asleep/offline. An empty retained payload
+clears the assignment. Forget Device also clears its room topic.
+
+The dashboard groups by this room name when no HA area is assigned. Explicit HA
+areas take precedence; their names and assignments are managed by HA and are
+not automatically mirrored into MQTT. MQTT room names are independent of MAX!
+radio group IDs and do not create device bindings.
+
 Devices, names, groups, confirmed temperature/valve settings, display mode,
 identification, confirmed weekly profiles and partner records are saved as versioned, checksummed retained snapshots under
 `max/bridge/devices/<ID>`. The Cube restores them on reconnect, without replaying
 commands or assuming cached devices are online. Pending operations and live
 measurements are not restored as confirmed state.
+
+The three hide preferences and admission filter are retained with QoS 1 under
+`max/bridge/options`. Older two/three-preference snapshots remain readable;
+snapshots without a filter value keep the firmware's default filter setting.
+Broker acknowledgements only clear dirty flags if the saved snapshot still
+matches current values. New edits cannot be lost to an older acknowledgement.
+
+Thus MQTT preserves the device addresses, known serials/types/firmware, names,
+room labels, known radio groups and links, confirmed Comfort/Eco/limit/offset/
+window settings, boost and valve settings, wall display mode, and all confirmed
+weekly schedules. Unknown settings stay unknown; retaining data does not read
+the original configuration back from a thermostat or recover missing flash data.
+MQTT connection credentials remain in the Cube's existing settings banks and
+are never published as part of this backup.
 
 The broker must retain these messages and have disk persistence enabled if they
 must also survive a broker restart. Grant the Cube publish and subscribe access to

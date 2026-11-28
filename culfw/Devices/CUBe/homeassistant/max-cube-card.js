@@ -1,7 +1,7 @@
 /* MAX! Cube dashboard. No dependencies, tokens, or direct MQTT connections. */
 import "./max-schedule-editor.js?v=2";
-import "./max-device-panel.js?v=3";
-export const CARD_VERSION = "1.2.0";
+import "./max-device-panel.js?v=4";
+export const CARD_VERSION = "1.3.0";
 const UNKNOWN = new Set(["unknown", "unavailable", "", undefined, null]);
 const ROOT = "max_bridge_";
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -40,9 +40,12 @@ export function buildModel(hass, registry, config = {}) {
     const state = main && hass.states[main.entity_id];
     const attributes = entries.map((e) => hass.states[e.entity_id]?.attributes).find((a) => a && Object.hasOwn(a, "group_id")) || {};
     const battery = d.entities.battery && hass.states[d.entities.battery.entity_id];
-    const areaId = main?.area_id || device?.area_id || entries.find(e => e.area_id)?.area_id;
-    const areaName = areaId && hass.areas?.[areaId]?.name;
-    return { ...d, id, main, attributes, battery, areaId, areaName,
+    const roomState = d.entities.room && hass.states[d.entities.room.entity_id];
+    const roomName = live(roomState) ? roomState.state : "";
+    const haArea = main?.area_id || device?.area_id || entries.find(e => e.area_id)?.area_id;
+    const areaId = haArea || (roomName ? "mqtt-room:" + roomName : undefined);
+    const areaName = haArea ? hass.areas?.[haArea]?.name : roomName;
+    return { ...d, id, main, attributes, battery, areaId, areaName, roomName,
       name: device?.name_by_user || device?.name || `MAX! ${d.address}`,
       status: !connected ? "Cube unavailable" : !state || state.state === "unknown" ? "Unknown" : state.state === "unavailable" ? "Offline" : "Online",
       state,

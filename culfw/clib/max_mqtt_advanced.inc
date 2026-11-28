@@ -457,7 +457,8 @@ static const struct { const char *key, *label, *component; uint8_t kind; } advan
   {"device_type", "MAX Device Type", "sensor", 0},
   {"serial_number", "Serial Number", "sensor", 0},
   {"device_firmware", "Device Firmware", "sensor", 0},
-  {"partners", "MAX! Partners", "sensor", 0}
+  {"partners", "MAX! Partners", "sensor", 0},
+  {"room", "Room", "text", 0}
 };
 static uint8_t advanced_discovery(device_t *d)
 {
@@ -469,6 +470,18 @@ static uint8_t advanced_discovery(device_t *d)
   if ((kind == 5 && d->kind >= 3) || (kind && kind < 5 && kind != d->kind)) { ++d->discovery; return 1; }
   key = advanced_entities[i].key; component = advanced_entities[i].component;
   snprintf(suffix, sizeof(suffix), "_%s", key); common(d, suffix, advanced_entities[i].label, component);
+  if (i == 19) {
+    char *availability = strstr(json, ",\"availability\":");
+    char *device = availability ? strstr(availability, ",\"dev\":") : 0;
+    /* Broker-owned metadata: HA publishes and reads the same retained topic.
+     * Room names require no device RAM and never generate radio commands.
+     * Metadata remains editable even while the physical device is asleep/offline. */
+    if (device) memmove(availability, device, strlen(device) + 1);
+    strcat(json, "\"cmd_t\":\"~/room\",\"stat_t\":\"~/room\",\"ret\":true,\"qos\":1,"
+        "\"min\":0,\"max\":31,\"mode\":\"text\",\"ent_cat\":\"config\"}");
+    if (!publish_discovery(d)) return 0;
+    ++d->discovery; return 1;
+  }
   if (i < 9 || (i >= 10 && i <= 12)) {
     snprintf(part, sizeof(part), "\"cmd_t\":\"~/%s/set\",\"ent_cat\":\"config\",", key); strcat(json, part);
   } else strcat(json, "\"ent_cat\":\"diagnostic\",");
@@ -504,22 +517,22 @@ static uint8_t forget_task(device_t *d)
 {
   static const char *const retained[] = {"state", "attributes", "availability", "event",
     "week_profile/saturday", "week_profile/sunday", "week_profile/monday", "week_profile/tuesday",
-    "week_profile/wednesday", "week_profile/thursday", "week_profile/friday"};
+    "week_profile/wednesday", "week_profile/thursday", "week_profile/friday", "room"};
   char id[7]; uint8_t step = d->forget_step;
   device_id(id, d->address);
   if (step == 1) snprintf(topic, sizeof(topic), PREFIX "/bridge/devices/%s", id);
-  else if (step <= 12) snprintf(topic, sizeof(topic), PREFIX "/%s/%s", id, retained[step - 2]);
+  else if (step <= 13) snprintf(topic, sizeof(topic), PREFIX "/%s/%s", id, retained[step - 2]);
 #ifdef HAS_MQTT_HA
-  else if (step <= 12 + DISCOVERY_COUNT) {
+  else if (step <= 13 + DISCOVERY_COUNT) {
     static const char *const keys[] = {"", "battery", "rf_error", "rssi", "valve_position", "last_seen", "last_destination", "group_id", "command_status", "name", "link", "unlink", "time", "config_temperatures", "eco_temp", "comfort_temp", "measurement_offset", "window_open_temp", "window_open_duration", "min_temp", "max_temp"};
     static const char *const components[] = {"climate", "binary_sensor", "binary_sensor", "sensor", "sensor", "sensor", "sensor", "number", "sensor", "text", "text", "text", "button", "text", "number", "number", "number", "number", "number", "number", "number"};
-    uint8_t index = step - 13; const char *component, *key; char suffix[40];
+    uint8_t index = step - 14; const char *component, *key; char suffix[40];
     if (index < 21) { component = components[index]; key = keys[index]; }
     else if (index < 28) { component = "text"; snprintf(suffix, sizeof(suffix), "week_profile_%s", day_names[index - 21]); key = suffix; }
     else { component = advanced_entities[index - 28].component; key = advanced_entities[index - 28].key; }
     snprintf(topic, sizeof(topic), DISCOVERY "/%s/max_%s%s%s/config", component, id, *key ? "_" : "", key);
-  } else if (step == 13 + DISCOVERY_COUNT) snprintf(topic, sizeof(topic), DISCOVERY "/binary_sensor/max_%s_window/config", id);
-  else if (step == 14 + DISCOVERY_COUNT) snprintf(topic, sizeof(topic), DISCOVERY "/sensor/max_%s_button/config", id);
+  } else if (step == 14 + DISCOVERY_COUNT) snprintf(topic, sizeof(topic), DISCOVERY "/binary_sensor/max_%s_window/config", id);
+  else if (step == 15 + DISCOVERY_COUNT) snprintf(topic, sizeof(topic), DISCOVERY "/sensor/max_%s_button/config", id);
 #endif
   else {
     uint8_t index = d - devices;
@@ -527,6 +540,6 @@ static uint8_t forget_task(device_t *d)
     memset(&devices[count], 0, sizeof(*d)); cursor = 0; bridge_info_dirty = 1; group_metadata_changed();
     return 1;
   }
-  if (step == 1 ? mqtt_publish_persistent(topic, "") : mqtt_publish(topic, "")) ++d->forget_step;
+  if ((step == 1 || step == 13) ? mqtt_publish_persistent(topic, "") : mqtt_publish(topic, "")) ++d->forget_step;
   return 1;
 }

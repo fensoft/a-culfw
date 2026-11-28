@@ -1,4 +1,9 @@
 /* Presentation preferences are retained at the broker, not in RF configuration. */
+static void pack_options(char *out, unsigned int size)
+{
+  snprintf(out, size, "{\"hide_week_profiles\":%u,\"hide_advanced_settings\":%u,\"hide_device_settings\":%u,\"filter_enabled\":%u}",
+      hide_week_profiles, hide_advanced_settings, hide_device_settings, filter_enabled);
+}
 static void set_visibility(uint8_t week, uint8_t network, uint8_t advanced)
 {
   uint8_t i;
@@ -17,16 +22,24 @@ static uint8_t visibility_message(const char *name, const char *payload)
     uint8_t week, network, advanced;
     if (options_loaded) return 1;
     for (week = 0; week < 2; ++week) for (network = 0; network < 2; ++network) {
-      char expected[112];
+      char expected[144];
       /* Legacy advanced key controls network settings; keep its meaning. */
       snprintf(expected, sizeof(expected), "{\"hide_week_profiles\":%u,\"hide_advanced_settings\":%u}", week, network);
       if (!strcmp(payload, expected)) {
         set_visibility(week, network, 0); options_loaded = options_dirty = 1; return 1;
       }
       for (advanced = 0; advanced < 2; ++advanced) {
+        uint8_t filter;
         snprintf(expected, sizeof(expected), "{\"hide_week_profiles\":%u,\"hide_advanced_settings\":%u,\"hide_device_settings\":%u}", week, network, advanced);
         if (!strcmp(payload, expected)) {
           set_visibility(week, network, advanced); options_loaded = options_dirty = 1; return 1;
+        }
+        for (filter = 0; filter < 2; ++filter) {
+          snprintf(expected, sizeof(expected), "{\"hide_week_profiles\":%u,\"hide_advanced_settings\":%u,\"hide_device_settings\":%u,\"filter_enabled\":%u}", week, network, advanced, filter);
+          if (!strcmp(payload, expected)) {
+            set_visibility(week, network, advanced); filter_enabled = filter;
+            bridge_info_dirty = 1; options_loaded = options_dirty = 1; return 1;
+          }
         }
       }
     }

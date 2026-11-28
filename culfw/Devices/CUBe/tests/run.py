@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
             topic, payload = line.split("\t", 1)
             data = json.loads(payload, object_pairs_hook=unique_object)
             if topic.endswith("/config"):
-                assert "avty_t" in data or "availability" in data, topic
+                assert "avty_t" in data or "availability" in data or topic.endswith("_room/config"), topic
                 configs[topic] = data
         if "-DTEST_WITHOUT_HA" in flags:
             assert not configs, "Discovery published without HAS_MQTT_HA"
@@ -64,9 +64,13 @@ with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
             bridge = configs["homeassistant/sensor/max_bridge_max_radio_address/config"]
             assert bridge["val_tpl"] == "{{ value_json.max_radio_address }}"
             assert bridge["dev"]["cns"] == [["mac", "00:11:22:33:44:55"]]
-            assert bridge["dev"]["sw"] == "maxcube2ha-mqtt-11"
+            assert bridge["dev"]["sw"] == "maxcube2ha-mqtt-12"
             assert bridge["dev"]["serial_number"] == "NKF0015744"
             assert "homeassistant/sensor/max_bridge_serial_number/config" in configs
+            room = configs["homeassistant/text/max_ABCDEF_room/config"]
+            assert room["cmd_t"] == room["stat_t"] == "~/room"
+            assert room["ret"] is True and room["qos"] == 1 and room["min"] == 0
+            assert "availability" not in room # Room metadata also works for sleeping devices.
             assert configs["homeassistant/sensor/max_bridge_ip_address/config"]["stat_t"] == "max/bridge/info"
             # HA 2026.11 validates the cached text again when availability changes.
             # Unknown configuration and an unset alias must satisfy discovery too.

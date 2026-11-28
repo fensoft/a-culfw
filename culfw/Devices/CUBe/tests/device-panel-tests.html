@@ -11,6 +11,11 @@ let panel;
 try{
   const model=buildModel(data.hass,data.registry),areas=groupAreas(model.devices);
   assert(areas.length===2&&areas.find(a=>a.id==='living').devices.length===2,'devices group by HA areas, not inferred radio bindings');
+  data.hass.devices.rad.area_id=null;
+  const mqttRoom=buildModel(data.hass,data.registry).devices.find(d=>d.address==='08289D');
+  assert(mqttRoom.areaId==='mqtt-room:Office'&&mqttRoom.areaName==='Office','retained MQTT room names group devices without HA areas');
+  data.hass.devices.rad.area_id='office';
+  assert(buildModel(data.hass,data.registry).devices.find(d=>d.address==='08289D').areaId==='office','an explicit HA area takes precedence over MQTT room metadata');
   assert(moveKey(['a','b'],'a',-1).join()==='a,b'&&moveKey(['a','b'],'b',-1).join()==='b,a','room movement preserves boundaries and order');
   assert(partnerStatus({same_group:true})==='Same group only'&&partnerStatus({observed:true})==='Observed communication'&&partnerStatus({configured:true})==='Configured','configured, observed and same-group peers remain distinct');
   const temp={comfort_temp:21,eco_temp:17,max_temp:30.5,min_temp:4.5,measurement_offset:0,window_open_temp:12,window_open_duration:15};

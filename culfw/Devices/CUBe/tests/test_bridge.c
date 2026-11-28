@@ -204,6 +204,7 @@ static void advanced_tests(void)
 
 #include "test_advanced.inc"
 #include "test_visibility.inc"
+#include "test_mqtt_persistence.inc"
 #include "test_groups.inc"
 
 int main(void)
@@ -296,6 +297,7 @@ int main(void)
   assert(strstr(published_payload,"\"window\":\"open\"") && strstr(published_payload,"\"rf_error\":true"));
   advanced_tests();
   new_feature_tests();
+  mqtt_persistence_tests();
   visibility_and_battery_tests();
   group_partner_tests();
   puts("bridge OK");

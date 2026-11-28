@@ -35,6 +35,7 @@ export function fixture({autoAck = false} = {}) {
     if (id === "rad") add(`max_${address}_valve_position`, `sensor.valve_${id}`, id, "39");
     add(`max_${address}_rssi`, `sensor.rssi_${id}`, id, id === "rad" ? "-61" : "unknown");
     add(`max_${address}_battery`, `binary_sensor.battery_${id}`, id, battery);
+    add(`max_${address}_room`, `text.room_${id}`, id, id === 'rad' ? 'Office' : 'Living room');
     add(`max_${address}_last_seen`, `sensor.last_seen_${id}`, id, "2026-11-27T18:00:00Z", a);
     for (const key of ["forget", "factory_reset", "remove_group", "time"]) add(`max_${address}_${key}`, `button.${id}_${key}`, id);
     for (const key of ["link", "unlink", "config_temperatures", "config_valve", "vacation", "week_profile_monday"]) add(`max_${address}_${key}`, `text.${id}_${key}`, id, "");

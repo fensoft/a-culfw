@@ -11,7 +11,7 @@ Use firmware v10 or newer for the complete transport and identity diagnostics.
    [max-schedule-editor.js](max-schedule-editor.js) and [LICENSE.eq3_max](LICENSE.eq3_max)
    together into `/config/www/`
    in Home Assistant. Create the `www` directory if necessary.
-2. In **Settings → Dashboards → Resources**, add `/local/max-cube-card.js?v=3`
+2. In **Settings → Dashboards → Resources**, add `/local/max-cube-card.js?v=4`
    with resource type **JavaScript module**. Enable Advanced Mode in your HA
    profile if the Resources menu is not visible. Reload the browser.
 3. Create a new empty dashboard. Open its **Raw configuration editor** and paste
@@ -69,14 +69,17 @@ The current firmware's global bridge/device MQTT identifiers still limit true
 multi-Cube isolation; this dashboard does not claim to solve that separately.
 
 When updating the JavaScript resource, change its URL version (for example,
-`?v=4`) to refresh browser caches. Keep all three JavaScript files together and
+`?v=5`) to refresh browser caches. Keep all three JavaScript files together and
 update them as a set. No firmware flash is needed for UI updates.
 
 ## Device drawer
 
-Room grouping follows the device/entity area in HA; it never changes radio
-groups or creates bindings. Entity icons follow HA customizations. Assign areas
-in HA's device settings to group devices on this dashboard.
+Room grouping follows the device/entity area in HA. If no HA area is assigned,
+the retained MQTT **Room** text entity supplies the room name instead (firmware
+v12+). Set it under the device drawer's **Settings** tab, alongside Device Name.
+It stays on the broker across Cube and HA restarts and remains editable for
+sleeping devices. A room label never changes radio groups or creates bindings.
+Entity icons follow HA customizations.
 
 **Partners** distinguishes configured links, observed communication, unconfirmed
 requests and peers inferred only from a shared nonzero group. Group-only peers

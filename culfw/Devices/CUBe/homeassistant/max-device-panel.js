@@ -218,6 +218,7 @@ export class MaxDevicePanel extends HTMLElement {
     body.append(h('div',{class:'panel'},h('h3',{},'Add a directional partner'),select,h('button',{disabled:!this.enabled(d,'link'),onclick:()=>{const other=this.device(select.value);if(!other)return;this.request(d,'link','text','set_value',{value:other.address+':'+other.attributes.device_type},true,'Add partner to '+d.name+'?','Add '+other.name+' ('+other.address+') as a directional partner. The reciprocal link is separate.');}},'Review link…'),h('p',{class:'muted'},'Sleeping contacts and buttons may need a new radio transmission before a queued command can complete.')));
   }
   settings(body,d){
+    this.native(body,d,['name','room']);
     if(this.hidden('hide_device_settings')){body.append(h('p',{class:'notice'},'Turn Hide Advanced Settings OFF in Maintenance to show temperature and valve configuration.'));return;}
     if(!this.admin()){body.append(h('p',{class:'notice'},'Configuration changes require an administrator on this dashboard.'));return;}
     body.append(h('p',{class:'muted'},'The device accepts complete configuration blocks. Review all fields before sending; no unknown value is replaced with an assumed default.'));
