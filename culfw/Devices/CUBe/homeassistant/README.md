@@ -7,10 +7,11 @@ Use firmware v10 or newer for the complete transport and identity diagnostics.
 
 ## Install
 
-1. Copy [max-cube-card.js](max-cube-card.js) and
-   [max-schedule-editor.js](max-schedule-editor.js) together into `/config/www/`
+1. Copy [max-cube-card.js](max-cube-card.js), [max-device-panel.js](max-device-panel.js),
+   [max-schedule-editor.js](max-schedule-editor.js) and [LICENSE.eq3_max](LICENSE.eq3_max)
+   together into `/config/www/`
    in Home Assistant. Create the `www` directory if necessary.
-2. In **Settings → Dashboards → Resources**, add `/local/max-cube-card.js?v=2`
+2. In **Settings → Dashboards → Resources**, add `/local/max-cube-card.js?v=3`
    with resource type **JavaScript module**. Enable Advanced Mode in your HA
    profile if the Resources menu is not visible. Reload the browser.
 3. Create a new empty dashboard. Open its **Raw configuration editor** and paste
@@ -26,8 +27,15 @@ In particular, the older `hide_advanced_settings` unique ID still controls
 - **Overview:** gateway availability, known/online/offline counts, low and unknown
   battery states, radio queue, MQTT status, acknowledged saves, identity and clock.
   Unavailable or stale telemetry is labelled as last reported.
-- **Devices:** everyday thermostat controls and device/battery status. Names open
-  the corresponding HA entity. Disabled or removed entities are not recreated.
+- **Devices:** room-based cards with actual/target temperatures, modes, valve
+  opening, low battery and radio warnings, RSSI, and age of the last report.
+  Search by name, HA area, serial or address; filter for unavailable devices or
+  devices needing attention. Collapse or reorder rooms with **Arrange rooms**;
+  these preferences are local to this browser and HA user.
+  Open a card for a detail drawer with **Device**, **Schedule**, **Partners** and
+  **Settings** tabs. Target adjustments stay local until **Apply target**; mode
+  and preset buttons submit their explicit command. Unknown values stay unknown.
+  Disabled or removed entities are not recreated.
 - **Maintenance:** the three hide switches, pairing, a device selector, and
   collapsed advanced, schedule and network sections. Existing HA number/select/
   text controls are used for configuration, with a visual weekly schedule editor.
@@ -61,8 +69,33 @@ The current firmware's global bridge/device MQTT identifiers still limit true
 multi-Cube isolation; this dashboard does not claim to solve that separately.
 
 When updating the JavaScript resource, change its URL version (for example,
-`?v=3`) to refresh browser caches. Keep both JavaScript files together and update
-both files. No firmware flash is needed for UI updates.
+`?v=4`) to refresh browser caches. Keep all three JavaScript files together and
+update them as a set. No firmware flash is needed for UI updates.
+
+## Device drawer
+
+Room grouping follows the device/entity area in HA; it never changes radio
+groups or creates bindings. Entity icons follow HA customizations. Assign areas
+in HA's device settings to group devices on this dashboard.
+
+**Partners** distinguishes configured links, observed communication, unconfirmed
+requests and peers inferred only from a shared nonzero group. Group-only peers
+cannot be unlinked. Add/remove operations review the exact directional source
+and partner; the reverse direction remains separate. The drawer follows
+**Hide Network Settings**.
+
+**Settings** replaces raw configuration CSV with labelled temperature and valve
+forms, units and per-field help. Unknown fields are empty and must be entered
+explicitly. Before sending, a confirmation lists every value in the full block.
+The firmware remains responsible for radio acknowledgement and persistence.
+The drawer follows **Hide Advanced Settings**. Schedule and vacation controls
+follow **Hide Schedule**, using the same visual editor described below.
+
+Configuration, linking and schedule editing in this drawer are shown only to
+HA administrators. This is a UI restriction, not a replacement for HA/MQTT
+permissions; native entity pages, automations and direct MQTT keep their own
+access rules. Everyday thermostat controls remain available to HA users with
+access to the dashboard.
 
 ## Weekly schedule editor
 
@@ -114,10 +147,18 @@ confirmation/cancellation and changing targets during a pending confirmation.
 `tests/schedule-tests.html` checks profile validation, local drafts, copying,
 sequential acknowledgement handling, conflicts, interruption and editor retention.
 The preview simulates acknowledgement states using timers and never contacts MQTT.
+`tests/device-panel-tests.html` covers rooms, unknown values, explicit target
+application, configuration review, hidden/admin controls, directional partners,
+draft preservation and drawer cleanup.
 
 UI inspiration: [MassiPi's MAX! schedule card](https://github.com/MassiPi/MAX/blob/main/custom_components/max/frontend/max-schedule-card.js).
 This editor uses the standalone firmware's MQTT entities rather than that
 integration's `get_program` / `set_program` services.
+
+The room-card/detail-drawer layout and DOM/order helpers are adapted from
+[ma-schmitz/eq3_max](https://github.com/ma-schmitz/eq3_max), copyright 2026
+ma-schmitz, under the [MIT license](LICENSE.eq3_max). The MQTT adapter uses this
+firmware's discovered entities; the eq3_max integration is not required or installed.
 
 References: [custom cards](https://developers.home-assistant.io/docs/frontend/custom-ui/custom-card/),
 [Sections dashboards](https://www.home-assistant.io/dashboards/sections/).

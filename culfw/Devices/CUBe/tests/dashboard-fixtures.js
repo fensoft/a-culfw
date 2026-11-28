@@ -2,7 +2,7 @@
 export function fixture({autoAck = false} = {}) {
   const registry = [], states = {}, calls = [];
   const info = {
-    max_radio_address_source: "Cube DataFlash", firmware: "maxcube2ha-mqtt-10", build: "Preview data",
+    max_radio_address_source: "Cube DataFlash", firmware: "maxcube2ha-mqtt-11", build: "Preview data",
     mac_address: "00:00:00:00:00:01", ip_address: "192.0.2.10", mqtt_broker: "192.0.2.5:1883",
     max_radio_address: "1810B9", serial_number: "NKF0015744", identity_valid: true, identity_conflict: false,
     identity_scan_pending: false, identity_record_offset: 32480, clock_synchronized: true,
@@ -30,8 +30,10 @@ export function fixture({autoAck = false} = {}) {
       { address: "08804E", name: "Window", same_group: true }], same_group_count: 2,
   };
   for (const [address, id, state, battery] of [["08289D", "rad", "heat", "on"], ["088052", "wall", "auto", "unknown"], ["08804E", "window", "unavailable", "unavailable"]]) {
-    const a = { ...attributes, group_id: id === "window" ? null : 1, group_source: id === "window" ? "unknown" : "radio_header", temperature: 21, current_temperature: 20.3 };
+    const a = { ...attributes, group_id: id === "window" ? null : 1, group_source: id === "window" ? "unknown" : "radio_header", temperature: 21, current_temperature: 20.3, hvac_modes: ["auto","heat","off"], preset_modes: ["none","eco","comfort","boost"], device_type: id === "rad" ? 1 : id === "wall" ? 3 : 4, age_seconds: 35 };
     add(`max_${address}_${id === "window" ? "window" : "climate"}`, `${id === "window" ? "binary_sensor" : "climate"}.renamed_${id}`, id, state, a);
+    if (id === "rad") add(`max_${address}_valve_position`, `sensor.valve_${id}`, id, "39");
+    add(`max_${address}_rssi`, `sensor.rssi_${id}`, id, id === "rad" ? "-61" : "unknown");
     add(`max_${address}_battery`, `binary_sensor.battery_${id}`, id, battery);
     add(`max_${address}_last_seen`, `sensor.last_seen_${id}`, id, "2026-11-27T18:00:00Z", a);
     for (const key of ["forget", "factory_reset", "remove_group", "time"]) add(`max_${address}_${key}`, `button.${id}_${key}`, id);
@@ -45,13 +47,13 @@ export function fixture({autoAck = false} = {}) {
   }
   const devices = {
     cube: { name: "MAX! Cube", name_by_user: "Home heating" },
-    rad: { name: "Bureau radiator" }, wall: { name: "Living room wall" }, window: { name: "Window contact" },
+    rad: { name: "Bureau radiator", area_id: "office" }, wall: { name: "Living room wall", area_id: "living" }, window: { name: "Window contact", area_id: "living" },
   };
   let notify = () => {};
   const hass = {
-    connected: true, states, devices,
+    connected: true, states, devices, areas: {office:{name:"Office"},living:{name:"Living room"}}, user:{id:"preview",is_admin:true},
     connection: { subscribeEvents: async () => () => {} },
-    callWS: async () => registry,
+    callWS: async ({type}) => type === "config/device_registry/list" ? Object.entries(devices).map(([id,d])=>({id,...d})) : type === "config/area_registry/list" ? [{area_id:"office",name:"Office"},{area_id:"living",name:"Living room"}] : registry,
     callService: async (domain, service, data) => {
       calls.push({ domain, service, data: { ...data } });
       if (domain === "switch") {

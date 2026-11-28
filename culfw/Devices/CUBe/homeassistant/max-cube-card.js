@@ -1,6 +1,7 @@
 /* MAX! Cube dashboard. No dependencies, tokens, or direct MQTT connections. */
 import "./max-schedule-editor.js?v=2";
-export const CARD_VERSION = "1.1.0";
+import "./max-device-panel.js?v=3";
+export const CARD_VERSION = "1.2.0";
 const UNKNOWN = new Set(["unknown", "unavailable", "", undefined, null]);
 const ROOT = "max_bridge_";
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -39,7 +40,9 @@ export function buildModel(hass, registry, config = {}) {
     const state = main && hass.states[main.entity_id];
     const attributes = entries.map((e) => hass.states[e.entity_id]?.attributes).find((a) => a && Object.hasOwn(a, "group_id")) || {};
     const battery = d.entities.battery && hass.states[d.entities.battery.entity_id];
-    return { ...d, id, main, attributes, battery,
+    const areaId = main?.area_id || device?.area_id || entries.find(e => e.area_id)?.area_id;
+    const areaName = areaId && hass.areas?.[areaId]?.name;
+    return { ...d, id, main, attributes, battery, areaId, areaName,
       name: device?.name_by_user || device?.name || `MAX! ${d.address}`,
       status: !connected ? "Cube unavailable" : !state || state.state === "unknown" ? "Unknown" : state.state === "unavailable" ? "Offline" : "Online",
       state,
@@ -95,17 +98,18 @@ export class MaxCubeCard extends HTMLElement {
   }
   setConfig(config) {
     if (!["overview", "devices", "maintenance", "diagnostics"].includes(config.view || "overview")) throw Error("view must be overview, devices, maintenance or diagnostics");
-    if (this._config && this._config.view !== (config.view || "overview")) this._scheduleEditor?.stop();
+    if (this._config && this._config.view !== (config.view || "overview")) { this._scheduleEditor?.stop(); this._devicePanel?.dispose(); }
     this._config = { ...config, view: config.view || "overview" }; this._schedule();
   }
   set hass(hass) {
     const changed = !this._hass || this._hass.connection !== hass.connection;
     this._hass = hass;
     if (this._scheduleEditor && this._registry.length) {
-      const model = buildModel(hass, this._registry, this._config);
+      const model = this._buildModel();
       if (!model.error) this._scheduleEditor.update(hass, model, this._selected); else this._scheduleEditor.stop();
     }
     if (changed && this.isConnected) this._loadRegistry();
+    if (this._devicePanel && this._registry.length) { const model = this._buildModel(); if (!model.error) this._devicePanel.update(hass, model); else this._devicePanel.dispose(); }
     if (this._children) for (const child of this._children) child.hass = hass;
     const signature = this._registry.map((e) => hass.states[e.entity_id]);
     if (changed || signature.some((s, i) => s !== this._stateRefs?.[i]) || signature.length !== this._stateRefs?.length || this._devicesRef !== hass.devices || this._connected !== hass.connected) {
@@ -120,7 +124,7 @@ export class MaxCubeCard extends HTMLElement {
     clearInterval(this._freshnessTimer); this._freshnessTimer = setInterval(() => this._schedule(), 15000);
   }
   disconnectedCallback() {
-    this._scheduleEditor?.stop();
+    this._scheduleEditor?.stop(); this._devicePanel?.dispose();
     this._generation = (this._generation || 0) + 1;
     for (const unsub of this._subscriptions) unsub(); this._subscriptions = []; clearTimeout(this._refreshTimer);
     clearInterval(this._freshnessTimer);
@@ -135,12 +139,16 @@ export class MaxCubeCard extends HTMLElement {
     if (!this._hass || this._loading) return;
     this._loading = true; const generation = this._generation || 0; const hass = this._hass;
     try {
-      const registry = await hass.callWS({ type: "config/entity_registry/list" });
+      const results = await Promise.allSettled([hass.callWS({ type: "config/entity_registry/list" }), hass.callWS({ type: "config/device_registry/list" }), hass.callWS({ type: "config/area_registry/list" })]);
+      if (results[0].status !== "fulfilled") throw results[0].reason;
+      const registry = results[0].value;
+      if (results[1].status === "fulfilled" && Array.isArray(results[1].value)) this._deviceRegistry = Object.fromEntries(results[1].value.filter(d=>d.id).map(d=>[d.id,d]));
+      if (results[2].status === "fulfilled" && Array.isArray(results[2].value)) this._areaRegistry = Object.fromEntries(results[2].value.filter(a=>a.area_id).map(a=>[a.area_id,a]));
       if (!this.isConnected || generation !== (this._generation || 0)) return;
       this._registry = registry.filter((e) => e.platform === "mqtt" && /^max_(?:bridge_|[0-9a-f]{6}_)/i.test(e.unique_id || ""));
       this._error = "";
       if (!this._subscriptions.length && hass.connection?.subscribeEvents) {
-        for (const event of ["entity_registry_updated", "device_registry_updated"]) {
+        for (const event of ["entity_registry_updated", "device_registry_updated", "area_registry_updated"]) {
           const unsub = await hass.connection.subscribeEvents(() => {
             clearTimeout(this._refreshTimer); this._refreshTimer = setTimeout(() => this._loadRegistry(), 300);
           }, event);
@@ -150,6 +158,7 @@ export class MaxCubeCard extends HTMLElement {
     } catch (_) { this._error = "Could not read the entity registry. Check your HA connection and account permissions, then refresh."; }
     finally { this._loading = false; this._schedule(); }
   }
+  _buildModel() { return buildModel({ ...this._hass, devices: { ...this._deviceRegistry, ...this._hass.devices }, areas: { ...this._areaRegistry, ...this._hass.areas } }, this._registry, this._config); }
   _entryState(entry) { return entry && this._hass.states[entry.entity_id]; }
   _enabled(entry) { const state = this._entryState(entry); return !!entry && !entry.disabled_by && !!state && state.state !== "unavailable"; }
   _more(entry) {
@@ -219,7 +228,7 @@ export class MaxCubeCard extends HTMLElement {
     while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
     if (this._scheduleEditor?.drag) return;
     if (focused?.matches('textarea,input:not([type="checkbox"]):not([type="button"]),[contenteditable="true"],[data-handle]')) return;
-    this._model = buildModel(this._hass, this._registry, this._config);
+    this._model = this._buildModel();
     const m = this._model;
     if (this._scheduleEditor) {
       if (m.error) this._scheduleEditor.stop(); else this._scheduleEditor.update(this._hass, m, this._selected);
@@ -228,9 +237,17 @@ export class MaxCubeCard extends HTMLElement {
     const content = this._error || m.error;
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div class="wrap"><div class="top"><div><div class="eyebrow">MAX! Cube · ${esc(this._config.view)}</div><h1>${esc(title)}</h1></div><div class="tools"><span class="badge ${m.connected ? "ok" : "warn"}">${m.connected ? "Connected" : "Unavailable"}</span><button data-refresh aria-label="Refresh registry">↻</button></div></div>
       ${this._message ? `<div role="status" class="toast">${esc(this._message)}</div>` : ""}
-      ${content ? `<p class="empty">${esc(this._loading ? "Loading MAX! entities…" : content)}</p>` : this._config.view === "overview" ? this._overview(m) : this._config.view === "devices" ? `${this._deviceList(m)}<div class="native" data-native="everyday"></div>` : this._config.view === "maintenance" ? this._maintenance(m) : this._diagnostics(m)}
+      ${content ? `<p class="empty">${esc(this._loading ? "Loading MAX! entities…" : content)}</p>` : this._config.view === "overview" ? this._overview(m) : this._config.view === "devices" ? '<div data-device-panel></div>' : this._config.view === "maintenance" ? this._maintenance(m) : this._diagnostics(m)}
       </div></ha-card>`;
     this._children = [];
+    const deviceSlot = this.shadowRoot.querySelector('[data-device-panel]');
+    if (deviceSlot) {
+      if (!this._devicePanel) {
+        this._devicePanel = document.createElement('max-device-panel');
+        this._devicePanel.addEventListener('max-cube-action', e => { e.stopPropagation(); e.detail.confirm ? this._confirm(e.detail.action) : this._perform(e.detail.action); });
+      }
+      this._devicePanel.update(this._hass, m); deviceSlot.append(this._devicePanel);
+    }
     const scheduleSlot = this.shadowRoot.querySelector('[data-schedule-editor]');
     if (scheduleSlot && m.devices.find(d => d.address === this._selected)?.entities.climate) {
       this._scheduleEditor ||= document.createElement('max-schedule-editor');
@@ -296,7 +313,7 @@ export class MaxCubeCard extends HTMLElement {
     dialog.querySelector("[data-confirm]").addEventListener("click", () => {
       if (submitted) return;
       submitted = true;
-      const model = buildModel(this._hass, this._registry, this._config);
+      const model = this._buildModel();
       const entry = this._registry.find((e) => e.entity_id === action.data.entity_id);
       if (model.error || !model.connected || !entry || entry.unique_id !== action.uniqueId || !this._enabled(entry) || (action.address && !model.devices.some((d) => d.address === action.address && Object.values(d.entities).some((e) => e.entity_id === action.data.entity_id)))) {
         dialog.close(); this._message = "The target is no longer available. Nothing was sent."; this._schedule(); return;
@@ -307,12 +324,15 @@ export class MaxCubeCard extends HTMLElement {
   }
   async _perform(action) {
     try {
-      const model = buildModel(this._hass, this._registry, this._config);
+      const model = this._buildModel();
       const entry = this._registry.find((e) => e.entity_id === action.data.entity_id);
       if (model.error || !model.connected || !this._enabled(entry)) { this._message = "The target is unavailable. Nothing was sent."; this._schedule(); return; }
       await this._hass.callService(action.domain, action.service, action.data);
       this._message = "Request submitted. Reported values update after confirmation; check Command Status for radio operations.";
     } catch (_) { this._message = "Home Assistant could not submit the request. Check the connection and entity availability."; }
+    if (action.address && this._devicePanel?.selected === action.address) {
+      this._devicePanel.message = this._message; this._devicePanel.renderDrawer();
+    }
     this._schedule();
   }
 }
