@@ -514,6 +514,7 @@ always use UTC. Clock updates are not persisted as a clock source across power l
 For installations without NTP, this optional Home Assistant automation supplies
 UTC at HA startup and hourly. Add it yourself if desired:
 
+{% raw %}
 ```yaml
 alias: MAX Cube clock
 triggers:
@@ -528,6 +529,7 @@ actions:
       payload: "{{ as_timestamp(now()) | int }}"
       retain: false
 ```
+{% endraw %}
 
 ## Cooperative radio transmission and transport diagnostics
 
