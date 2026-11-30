@@ -20,6 +20,9 @@
 #include "qfs.h"                        // for fs_sync
 #include "stringfunc.h"                 // for fromhex, fromip, fromdec
 #include "hw_autodetect.h"
+#ifdef HAS_SAMBA_BOOT
+#include <flash/flashd.h>
+#endif
 #ifdef HAS_USB
 #ifdef SAM7
 #include <usb/device/cdc-serial/CDCDSerialDriver.h>
@@ -359,21 +362,7 @@ prepare_boot(char *in)
     
 #ifdef SAM7
 
-	unsigned char volatile * const ram = (unsigned char *) AT91C_ISRAM;
-
-	//Reset
-	if(bl)
-		*ram = 0xaa;		// Next reboot we'd like to jump to the bootloader.
-
-#ifdef HAS_USB
-	USBD_Disconnect();
-#endif
-	my_delay_ms(250);
-	my_delay_ms(250);
-	my_delay_ms(250);
-	my_delay_ms(250);
-	AT91C_BASE_RSTC->RSTC_RCR = AT91C_RSTC_PROCRST | AT91C_RSTC_PERRST | AT91C_RSTC_EXTRST   | 0xA5<<24;
-	while (1);
+#include "sam7_boot.inc"
 
 #elif defined STM32
 	USBD_Disconnect();

@@ -31,6 +31,9 @@
 
 #define ARM
 #define SAM7
+/* Atmel's EFC driver uses this spelling to enable the three GPNVM bits. */
+#define at91sam7x256
+#define HAS_SAMBA_BOOT
 #define HAS_USB
 #define USB_IsConnected (USBD_GetState() == USBD_STATE_CONFIGURED)
 #define USB_DESCRIPTOR_SN '1'

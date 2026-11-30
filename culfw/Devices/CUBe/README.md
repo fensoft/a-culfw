@@ -47,6 +47,27 @@ Alternative to SAM-BA on Linux: https://forum.fhem.de/index.php/topic,38404.msg3
 - Copy CUBE_BL.bin to the USB drive provided by the bootloader.
 - After a successful transfer, the Cube restarts and the D1 power LED flashes once per second.
 
+## Entering ROM SAM-BA from the application
+
+Send `B02` followed by Enter on the running firmware's command connection.
+The Cube selects its built-in ROM SAM-BA loader and resets; USB disconnects
+and reappears as the SAM-BA device. This does not erase the application or
+the custom bootloader, and does not require the J1 jumper. `B01` still enters
+the custom USB mass-storage bootloader; `B00` still performs a normal reset.
+If selecting ROM fails, the command reports an error without resetting.
+
+Connect using desktop SAM-BA as described above. Unlock flash regions if
+needed before writing. Use the correct image and address: the custom
+bootloader (or a standalone `CUBE.bin`) starts at flash offset `0`, while
+`CUBE_BL.bin` starts at offset `0x4000` (CPU address `0x00104000`) and requires
+the custom bootloader to remain installed.
+
+After programming and verification, execute **Boot from Flash (GPNVM2)** in
+SAM-BA, then reset or reconnect power. Until that bit is set again, resets
+continue to enter ROM SAM-BA. This command requires working application
+firmware; J1 remains the recovery method when the application cannot run.
+The software entry sequence still needs verification on a physical Cube.
+
 ## Configuration over USB serial
 
 1. Connect USB and Ethernet, then let the firmware start normally.
