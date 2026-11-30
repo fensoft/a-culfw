@@ -18,7 +18,7 @@ def unique_object(pairs):
     return result
 
 with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
-    for name, flags in (("moritz_async", []), ("cdc", []), ("identity", []), ("settings", []), ("transport", []), ("bridge", []), ("bridge", ["-DNO_CREDITS"]), ("transport", ["-DTEST_WITHOUT_HA"]), ("bridge", ["-DTEST_WITHOUT_HA"])):
+    for name, flags in (("moritz_rx", []), ("moritz_async", []), ("cdc", []), ("identity", []), ("settings", []), ("transport", []), ("bridge", []), ("bridge", ["-DNO_CREDITS"]), ("transport", ["-DTEST_WITHOUT_HA"]), ("bridge", ["-DTEST_WITHOUT_HA"])):
         binary = Path(folder) / (name + (".exe" if sys.platform == "win32" else ""))
         subprocess.run(compiler + flags + ["-std=c99", "-Wall", "-Wextra", "-Werror", "-g",
                        "-I" + str(HERE / "stubs"), "-I" + str(HERE.parent),
@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
             bridge = configs["homeassistant/sensor/max_bridge_max_radio_address/config"]
             assert bridge["val_tpl"] == "{{ value_json.max_radio_address }}"
             assert bridge["dev"]["cns"] == [["mac", "00:11:22:33:44:55"]]
-            assert bridge["dev"]["sw"] == "maxcube2ha-mqtt-12"
+            assert bridge["dev"]["sw"] == "maxcube2ha-mqtt-13"
             assert bridge["dev"]["serial_number"] == "NKF0015744"
             assert "homeassistant/sensor/max_bridge_serial_number/config" in configs
             room = configs["homeassistant/text/max_ABCDEF_room/config"]

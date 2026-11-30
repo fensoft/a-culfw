@@ -90,6 +90,7 @@ static uint8_t fakeWallThermostatAddr[3] = {0, 0, 0};
 static uint32_t lastSendingTicks = 0;
 #ifdef HAS_MQTT
 #include "rf_moritz_async.inc"
+#include "rf_moritz_rx.inc"
 #endif
 
 void
@@ -244,11 +245,15 @@ rf_moritz_task(void)
     return;
   }
 
+ #ifdef HAS_MQTT
+  moritz_rx_recover();
+ #else
   if(cc1100_readReg( CC1100_MARCSTATE ) == 17) {
     ccStrobe( CC1100_SFRX  );
     ccStrobe( CC1100_SIDLE );
     ccStrobe( CC1100_SRX   );
   }
+ #endif
 }
 
 void

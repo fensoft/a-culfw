@@ -15,7 +15,7 @@
 #include "mqtt_settings.h"
 #include "../version.h"
 
-#define MAX_MQTT_VERSION "maxcube2ha-mqtt-12"
+#define MAX_MQTT_VERSION "maxcube2ha-mqtt-13"
 
 #define PREFIX MQTT_TOPIC_PREFIX
 #define DISCOVERY MQTT_DISCOVERY_PREFIX
