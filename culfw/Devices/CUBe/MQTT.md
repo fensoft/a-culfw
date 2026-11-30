@@ -22,12 +22,6 @@ options. Devices need not be reset or paired again for flash recovery.
 
 ## Home Assistant display options
 
-The optional [Home Assistant dashboard](homeassistant/README.md) groups gateway
-health, everyday controls, maintenance and detailed diagnostics into separate
-views. It uses MQTT unique IDs to resolve renamed entities, respects the hide
-switches below, and confirms destructive actions performed on that dashboard.
-No additional firmware memory or HA custom integration is required.
-
 Three configuration switches on the Cube control presentation across all devices:
 
 - **Hide Schedule** (`max/bridge/hide_week_profiles/set`, `ON`/`OFF`) removes
@@ -625,3 +619,7 @@ python tests/run.py --zig
 
 Hardware testing is still required to verify pairing and RF range, connection to
 your broker, and entity display in your Home Assistant instance.
+
+### Receiver self-recovery (v13)
+
+While MAX reception is selected, persistent unexpected IDLE or TX FIFO underflow now restarts RX automatically; overflow recovery is preserved. Stable status reads, a128ms grace period and one-second retry pacing prevent transient states or failing hardware from causing a tight reset loop. In-flight cooperative transmissions and pending ACKs own the radio and are not interrupted. Registry identities, names, room assignments and physical pairings are unchanged. The new portable `test_moritz_rx.c` runs with the existing test runner.

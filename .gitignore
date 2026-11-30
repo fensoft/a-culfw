@@ -61,3 +61,14 @@ culfw/.pio/
 
 # Objektverzeichnis je Geraet (seit 2026-08-23)
 culfw/Devices/*/build/
+
+
+# MAX Cube interface/tools are installed locally and kept outside this repository.
+/dist/
+/artifacts/
+/hacs.json
+/HACS.md
+/docs/superpowers/
+/scripts/build-hacs.mjs
+/culfw/Devices/CUBe/homeassistant/
+/culfw/Devices/CUBe/web-flasher/
