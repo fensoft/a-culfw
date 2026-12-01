@@ -79,7 +79,7 @@ typedef struct {
 
 static const FAT_BootBlock BootBlock = {
     .JumpInstruction = {0xeb, 0x3c, 0x90},
-    .OEMInfo = "UF2 UF2 ",
+    .OEMInfo = {'U','F','2',' ','U','F','2',' '},
     .SectorSize = 512,
     .SectorsPerCluster = 1,
     .ReservedSectors = RESERVED_SECTORS,
@@ -93,7 +93,7 @@ static const FAT_BootBlock BootBlock = {
     .ExtendedBootSig = 0x29,
     .VolumeSerialNumber = 0x00420042,
     .VolumeLabel = "CUBE",
-    .FilesystemIdentifier = "FAT16   ",
+    .FilesystemIdentifier = {'F','A','T','1','6',' ',' ',' '},
 };
 
 /// Inquiry data to return to the host for the Lun.
