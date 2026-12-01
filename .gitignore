@@ -63,12 +63,19 @@ culfw/.pio/
 culfw/Devices/*/build/
 
 
-# MAX Cube interface/tools are installed locally and kept outside this repository.
 /dist/
 /artifacts/
-/hacs.json
-/HACS.md
 /docs/superpowers/
-/scripts/build-hacs.mjs
-/culfw/Devices/CUBe/homeassistant/
-/culfw/Devices/CUBe/web-flasher/
+/culfw/Devices/CUBe/bootloader/build/
+/culfw/Devices/CUBe/bootloader/**/__pycache__/
+/culfw/scripts/__pycache__/
+/culfw/.build_number.lock
+/culfw/.build_number.tmp
+/culfw/Devices/CUBe/.build-version.h
+/culfw/Devices/CUBe/bootloader/recovery-key.bin
+/culfw/Devices/CUBe/bootloader/recovery_key.h
+# Signing secrets belong outside the checkout; also guard accidental copies.
+recovery-signing-key.pem
+*-private-key.pem
+/culfw/Devices/CUBe/bootloader/recovery_local.mk
+/culfw/Devices/CUBe/recovery-output/

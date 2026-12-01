@@ -38,7 +38,7 @@ ENTRY(entry)
 MEMORY
 {
     sram (W!RX) : ORIGIN = 0x200000, LENGTH = 0x10000
-    flash (RX) : ORIGIN = 0x104000, LENGTH = 0x3C000
+    flash (RX) : ORIGIN = 0x110000, LENGTH = 0x2FF00
 }
 
 SECTIONS
@@ -82,14 +82,15 @@ SECTIONS
         _srelocate = .;
         *(.vectors)
         *(.ramfunc)
-        *(.data)
+        *(.data .data.*)
         . = ALIGN(4);
         _erelocate = .;
     } >sram
 
     .bss (NOLOAD) : {
         _szero = .;
-        *(.bss)
+        *(.bss .bss.*)
+        *(COMMON)
         . = ALIGN(4);
         _ezero = .;
     } >sram
@@ -98,4 +99,6 @@ SECTIONS
     _sstack = 0x210000;
 }
 end = .;
+ASSERT(LOADADDR(.relocate) + SIZEOF(.relocate) <= 0x13ff00, "Application overlaps authenticated manifest")
+ASSERT(_ezero <= 0x20f400, "Application leaves less than 3 KiB for stack")
 

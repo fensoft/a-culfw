@@ -14,12 +14,23 @@ CUBe is compiled twice: the regular `CUBE_BL.bin` / `CUBEx4_BL.bin` images use
 `NO_CREDITS=1`. The latter disable the firmware's radio transmit credit checks.
 These options are explicit in CI and do not change the local Makefile default.
 
-Every build uploads its newly compiled images as workflow artifacts. Pushing a
+Application builds upload explicitly allowed images as workflow artifacts. The
+Cube bootloader is compile-checked with the public verification key and is never published.
+Pushing a
 tag, for example `git tag v1.26.09` followed by `git push origin v1.26.09`,
 publishes a GitHub Release only after all builds succeed. Download
 `a-culfw-firmware.zip` for all images, documentation, and `SHA256SUMS`.
 Make images retain their device paths; PlatformIO images are under `platformio/`.
-Rerunning a tag build replaces the release assets. No extra secret is required.
+Rerunning a tag build replaces the release assets. Cube signing requires the
+`CUBE_SIGNING_KEY_PEM` secret in the protected `firmware-release` environment.
+
+Releases include signed recovery-v4 updates for SAM7X256 Cube, authenticated by
+ECDSA P-256/SHA-256. The bootloader contains only the public key; the private
+signing key stays outside the repository and is supplied only to the release
+signing step through GitHub Secrets. See the [recovery and GitHub setup
+instructions](culfw/Devices/CUBe/RECOVERY.md). Existing recovery-v3 installations
+need a B02/ROM migration before accepting v4 updates. Full installation images
+and private keys stay local. CUBEx4 remains outside validated recovery support.
 
 This repository contains a port of the well-known *a-culfw* (alternative firmware for CUL devices) to the **PlatformIO** build system.
 
@@ -140,5 +151,25 @@ Only `binaries/CUL_V3.hex`, `binaries/CUL_V3_DUDETTE.hex` and `binaries/manifest
 
 This project uses a dynamic versioning script:
 * The **Base Version** is administered in `version.h`.
-* The **Build Number** is automatically incremented (locally or via CI/CD).
+* Release builds use the tag as the firmware version, removing an optional
+  leading `v`: `v11` reports `V 11`, and `v1.32.0-rc.1` reports `V 1.32.0-rc.1`.
+  Both Make and PlatformIO use the same CI metadata resolver.
+* GitHub CI reports `run.attempt` as the **Build Number** and a UTC build date.
+  Non-release CI builds use the nearest reachable Git version tag and run number,
+  e.g. `v11-dev-42`. Checkouts fetch tags/history so this source can be detected.
+* Local CUBe Make and PlatformIO builds also find the nearest reachable version
+  tag, using `v11-dev-<increment>` and the shared ignored `culfw/.build_number`
+  counter. Unrelated newer tags are not selected. Without Git/version tags,
+  `BASE_VERSION` supplies the source, e.g. `v1.31-dev-42`.
+* CUBe Make generates an ignored `.build-version.h`; the tracked `version.h`
+  is not rewritten locally. Python 3.9+ is required; set `PYTHON` to your interpreter
+  if `python3` is not on PATH. Other manual Make device builds retain their fallback.
+* Normal builds do not stage or commit Git changes. To explicitly enable local
+  PlatformIO snapshots, set `CULFW_BUILD_SNAPSHOT=1`. This stages all changes in
+  the repository and attempts a commit with normal Git hooks enabled. CI never
+  creates snapshots.
+* CUBe MQTT `firmware`, Home Assistant software version and serial `V` use the
+  same build version. `firmware_protocol` separately identifies MQTT compatibility.
+* `VERSION_1` and `VERSION_2` are EEPROM compatibility bytes, not release numbers;
+  release metadata never changes them or `BASE_VERSION`.
 * The `collect_binaries.py` script extracts this version and writes it directly into the global manifest.

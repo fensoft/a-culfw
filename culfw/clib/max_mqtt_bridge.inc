@@ -43,7 +43,8 @@ static void bridge_info(const max_mqtt_network_t *network)
       "\"max_radio_address_source\":\"Cube DataFlash\",\"serial_number\":\"%s\","
       "\"identity_valid\":%s,\"mqtt_broker\":\"%s:%u\",\"mqtt_settings_source\":\"%s\","
       "\"hide_week_profiles\":%s,\"hide_advanced_settings\":%s,\"hide_device_settings\":%s,\"filter_enabled\":%s,\"mqtt_tls\":false,\"firmware\":\"" MAX_MQTT_VERSION "\","
-      "\"culfw_version\":\"" VERSION "\",\"build\":\"" __DATE__ " " __TIME__ "\","
+      "\"firmware_protocol\":\"" MAX_MQTT_PROTOCOL "\","
+      "\"culfw_version\":\"" VERSION "\",\"build\":\"" BUILD_NUMBER "\",\"build_date\":\"" BUILD_DATE "\","
       "\"uptime\":%u,\"known_devices\":%u,\"online_devices\":%u,\"low_battery_devices\":%u,\"battery_known_devices\":%u,\"battery_unknown_devices\":%u,\"device_capacity\":%u,"
       "\"radio_queue\":%u,\"radio_queue_capacity\":%u,\"clock_synchronized\":%s,"
       "\"pairing\":%s,\"rx_frames\":%u,\"radio_credit_seconds\":%u.%02u,",

@@ -190,6 +190,8 @@ static void advanced_tests(void)
     assert(strstr(json,"\"max_radio_address_source\":\"Cube DataFlash\""));
     assert(strstr(json,"\"serial_number\":\"NKF0015744\""));
     assert(strstr(json,"\"clock_synchronized\":false") && !strstr(json,"password"));
+    assert(strstr(json,"\"firmware\":\"" VERSION "\""));
+    assert(strstr(json,"\"firmware_protocol\":\"maxcube2ha-mqtt-13\""));
     printf("max/bridge/info\t%s\n",json);
     bridge_info_dirty=1; busy=1; bridge_step(); assert(bridge_info_dirty);
     busy=0; bridge_step(); assert(!bridge_info_dirty);

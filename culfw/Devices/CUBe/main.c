@@ -444,7 +444,8 @@ int main(void)
   RSTC_SetExtResetLength(0xd);
   RSTC_ExtReset();
 
-  // Wait for end hardware reset
+  // Wait for assertion before release; NRSTL is synchronized.
+  while (RSTC_GetNrstLevel());
   while (!RSTC_GetNrstLevel());
 
   HAL_GPIO_Init();

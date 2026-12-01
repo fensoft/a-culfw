@@ -221,11 +221,14 @@ static uint8_t packet(uint8_t header, uint8_t *body, uint16_t len)
     if (len - pos >= sizeof(payload) || memchr(body + 2, 0, len - 2)) return 1;
     memcpy(topic, body + 2, topic_len); topic[topic_len] = 0;
     memcpy(payload, body + pos, len - pos); payload[len - pos] = 0;
-    /* Only registry and presentation snapshots may be restored as retained state. */
-    if ((header & 1) && strncmp(topic, MQTT_TOPIC_PREFIX "/bridge/devices/",
-        sizeof(MQTT_TOPIC_PREFIX "/bridge/devices/") - 1) &&
-        strcmp(topic, MQTT_TOPIC_PREFIX "/bridge/options")) return 1;
-    if (phase == 3) max_mqtt_message(topic, payload);
+    /* MQTT permits retained delivery before SUBACK. Restore only snapshots
+     * then; commands and live recovery requests still require phase 3. */
+    if (!strncmp(topic, MQTT_TOPIC_PREFIX "/bridge/devices/",
+        sizeof(MQTT_TOPIC_PREFIX "/bridge/devices/") - 1) ||
+        !strcmp(topic, MQTT_TOPIC_PREFIX "/bridge/options")) {
+      if (phase == 3 || (phase == 2 && (header & 1)))
+        max_mqtt_snapshot(topic, payload, header & 1);
+    } else if (phase == 3 && !(header & 1)) max_mqtt_message(topic, payload);
   } else if (header == 0xd0 && !len) {
     ping_pending = 0;
   } else return 0;

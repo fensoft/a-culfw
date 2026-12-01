@@ -37,7 +37,7 @@
 #include <string.h>
 #include <utility/trace.h>
 #include <usb/device/core/USBD.h>
-#include "flash/flashd.h"
+#include "recovery.h"
 
 //------------------------------------------------------------------------------
 //         Internal variables
@@ -65,22 +65,6 @@ typedef struct {
     uint8_t VolumeLabel[11];
     uint8_t FilesystemIdentifier[8];
 } __attribute__((packed)) FAT_BootBlock;
-
-typedef struct {
-    char name[8];
-    char ext[3];
-    uint8_t attrs;
-    uint8_t reserved;
-    uint8_t createTimeFine;
-    uint16_t createTime;
-    uint16_t createDate;
-    uint16_t lastAccessDate;
-    uint16_t highStartCluster;
-    uint16_t updateTime;
-    uint16_t updateDate;
-    uint16_t startCluster;
-    uint32_t size;
-} __attribute__((packed)) DirEntry;
 
 #define NUM_FAT_BLOCKS  8000
 
@@ -150,13 +134,13 @@ static SBCInquiryData inquiryData = {
     {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0} // Reserved
 };
 
-unsigned int writeaddress=TARGETSTART;
+
 
 //------------------------------------------------------------------------------
 //      Internal Functions
 //------------------------------------------------------------------------------
 
-int read_block(uint32_t block_no, uint8_t *data) {
+static void read_block(uint32_t block_no, uint8_t *data) {
     for(uint16_t x=0; x<512;x++) {
       data[x] = 0;
     }
@@ -168,7 +152,7 @@ int read_block(uint32_t block_no, uint8_t *data) {
         data[510] = 0x55;
         data[511] = 0xaa;
     } else if (block_no < START_ROOTDIR) {
-        sectionIdx -= START_FAT0;;
+        sectionIdx -= START_FAT0;
         if (sectionIdx >= SECTORS_PER_FAT)
             sectionIdx -= SECTORS_PER_FAT;
         if (sectionIdx == 0) {
@@ -178,15 +162,7 @@ int read_block(uint32_t block_no, uint8_t *data) {
             }
         }
 
-    } else if (block_no < START_CLUSTERS) {
-        sectionIdx -= START_ROOTDIR;
-
-    } else {
-        sectionIdx -= START_CLUSTERS;
-
     }
-
-    return 0;
 }
 
 //------------------------------------------------------------------------------
@@ -252,8 +228,6 @@ void LUN_Init(MSDLun         *lun,
     STORE_DWORDB(blockSize, lun->readCapacityData.pLogicalBlockLength);
 }
 
-extern volatile int timeout;
-
 //------------------------------------------------------------------------------
 //! \brief  Writes data on the a LUN starting at the specified block address.
 //! \param  pLUN          Pointer to a MSDLun instance
@@ -263,74 +237,16 @@ extern volatile int timeout;
 //! \param  callback     Optional callback to invoke when the write finishes
 //! \return Operation result code
 //------------------------------------------------------------------------------
-__attribute__((optimize("Og"))) unsigned char LUN_Write(MSDLun        *lun,
-                        unsigned int blockAddress,
-                        void         *data,
-                        unsigned int length,
-                        TransferCallback   callback,
-                        void         *argument)
+unsigned char LUN_Write(MSDLun *lun, unsigned int blockAddress, void *data,
+                        unsigned int length, TransferCallback callback, void *argument)
 {
-    unsigned int  address;
-    unsigned char status;
-    static char binStart=0;
-
-    TRACE_INFO_WP("LUNWrite(%u) ", blockAddress);
-
-    // Check that the data is not too big
-    if ((length * lun->blockSize)
-        > (lun->size - lun->blockSize * blockAddress)) {
-
-        TRACE_WARNING("LUN_Write: Data too big\n\r");
-        status = USBD_STATUS_ABORTED;
-    }
-    else {
-
-        TRACE_WARNING_WP("LUNWrite:%u len:%u \n\r", blockAddress, length);
-
-        unsigned long i;
-        unsigned char* fl;
-        unsigned char result;
-        unsigned char* writebuffer = (unsigned char*)data;
-
-
-        if (!binStart && (((writebuffer[2]+(writebuffer[3]<<8))) == 0xE59F)) {
-          binStart = 1;
-          TRACE_WARNING_WP("Bin found \n\r");
-        }
-
-        if((blockAddress>0x44) && binStart) {
-          result=FLASHD_Write(writeaddress,writebuffer,lun->blockSize);
-          TRACE_WARNING_WP("MSC flash: ");
-          fl=(unsigned char *)writeaddress;
-          for (i=0;i<lun->blockSize;i++) {
-            if (fl[i] != writebuffer[i]) break;
-          }
-          TRACE_WARNING_WP("%08X: %X : %X\n\r",writeaddress,result,i);
-          writeaddress+=lun->blockSize;
-          timeout = 8;
-        }
-
-        status = MED_STATUS_SUCCESS;
-
-        if (callback != 0) {
-           callback(argument, MED_STATUS_SUCCESS, 0, 0);
-        }
-
-        // Check operation result code
-        if (status == MED_STATUS_SUCCESS) {
-
-            status = USBD_STATUS_SUCCESS;
-        }
-        else {
-
-            TRACE_WARNING("LUN_Write: Cannot write media\n\r");
-            status = USBD_STATUS_ABORTED;
-        }
-    }
-
+    if (length != 1 || lun->blockSize != 512 || blockAddress >= lun->size / 512)
+        return USBD_STATUS_ABORTED;
+    int result = rec_receive(REC_USB, data);
+    unsigned char status = result < 0 ? USBD_STATUS_ABORTED : USBD_STATUS_SUCCESS;
+    if (callback) callback(argument, status, result < 0 ? 0 : 512, result < 0 ? 512 : 0);
     return status;
 }
-
 //------------------------------------------------------------------------------
 //! \brief  Reads data from a LUN, starting at the specified block address.
 //! \param  pLUN          Pointer to a MSDLun instance
@@ -347,15 +263,11 @@ unsigned char LUN_Read(MSDLun        *lun,
                        TransferCallback   callback,
                        void         *argument)
 {
-    unsigned int address;
-    unsigned char status;
-
     // Check that the data is not too big
-    if ((length * lun->blockSize)
-        > (lun->size - lun->blockSize * blockAddress)) {
+    if (length != 1 || lun->blockSize != 512 || blockAddress >= lun->size / 512) {
 
         TRACE_WARNING("LUN_Read: Data too big\n\r");
-        status = USBD_STATUS_ABORTED;
+        return USBD_STATUS_ABORTED;
     }
     else {
 
@@ -363,38 +275,14 @@ unsigned char LUN_Read(MSDLun        *lun,
 
         TRACE_WARNING_WP("LUNRead:%u len:%u \n\r", blockAddress, length);
 
-        // Compute read start address
-        //address = lun->media->baseAddress
-        //           + lun->baseAddress
-        //           + blockAddress * lun->blockSize;
-
-        // Start write operation
-        status = read_block(blockAddress,data);
-        //status = MED_Read(lun->media,
-        //                  address,
-        //                 data,
-        //                  length * lun->blockSize,
-        //                  (MediaCallback) callback,
-        //                  argument);
-
-        status = MED_STATUS_SUCCESS;
+        read_block(blockAddress,data);
 
         // Invoke callback
         if (callback != 0) {
             callback(argument, MED_STATUS_SUCCESS, 0, 0);
         }
 
-        // Check result code
-        if (status == MED_STATUS_SUCCESS) {
-
-            status = USBD_STATUS_SUCCESS;
-        }
-        else {
-
-            TRACE_WARNING("LUN_Read: Cannot read media\n\r");
-            status = USBD_STATUS_ABORTED;
-        }
     }
 
-    return status;
+    return USBD_STATUS_SUCCESS;
 }

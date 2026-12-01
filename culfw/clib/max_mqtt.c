@@ -15,7 +15,8 @@
 #include "mqtt_settings.h"
 #include "../version.h"
 
-#define MAX_MQTT_VERSION "maxcube2ha-mqtt-13"
+#define MAX_MQTT_VERSION VERSION
+#define MAX_MQTT_PROTOCOL "maxcube2ha-mqtt-13"
 
 #define PREFIX MQTT_TOPIC_PREFIX
 #define DISCOVERY MQTT_DISCOVERY_PREFIX
@@ -37,6 +38,7 @@ typedef struct {
   uint8_t kind, group, target, mode, flags, valve, actual_known, valve_known;
   uint8_t discovery, dirty, meta_dirty, registry_dirty, seen, available, availability_dirty;
   uint8_t state_known, config_known, config_pending, temps[7], sync_due, registry_loaded;
+  uint8_t registry_name_edited;
   uint8_t week_known, week_pending, week_day, week_parts, week_failed, week_publish;
   uint8_t week[7][PROFILE_BYTES], pending_week[PROFILE_BYTES], profile_status[7];
   uint8_t command_state, battery_known, group_source;
@@ -548,6 +550,20 @@ static void radio_task(void)
 #include "max_mqtt_features.inc"
 #include "max_mqtt_bridge.inc"
 
+void max_mqtt_snapshot(const char *name, const char *payload, uint8_t retained)
+{
+  if (!strcmp(name, PREFIX "/bridge/options")) visibility_message(name, payload);
+  else if (!strncmp(name, PREFIX "/bridge/devices/", sizeof(PREFIX "/bridge/devices/") - 1)) {
+    const char *id = name + sizeof(PREFIX "/bridge/devices/") - 1;
+    device_t *d = find(parse_address(id));
+    if (!retained && d) {
+      registry_pack(d, json);
+      if (!strcmp(json, payload)) return; /* An unchanged live echo must not dirty its own write. */
+    }
+    restore_registry_snapshot(id, payload, retained);
+  }
+}
+
 /* Called only after broker PUBACK. A newer local edit must remain dirty. */
 void max_mqtt_persisted(const char *name, const char *payload)
 {
@@ -559,7 +575,8 @@ void max_mqtt_persisted(const char *name, const char *payload)
     device_t *d = find(parse_address(id));
     if (d && !d->forget_step) {
       registry_pack(d, json);
-      if (!strcmp(json, payload)) { d->registry_dirty = 0; d->registry_loaded = 1; }
+      /* Our PUBACK confirms storage, not delivery of the startup snapshot. */
+      if (!strcmp(json, payload)) d->registry_dirty = 0;
     }
   }
 }

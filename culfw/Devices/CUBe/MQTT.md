@@ -123,6 +123,16 @@ reports `mqtt_settings_source` as `Cube DataFlash` after a successful save.
 
 ## Compile-time options and build
 
+Firmware versions are derived automatically from Git: a local CUBe Make build
+uses the nearest reachable version tag plus a shared development counter, such
+as `v11-dev-42`. PlatformIO uses the same resolver/counter; release CI uses its
+release tag. Set `PYTHON` for Make if `python3` is not available on PATH.
+The serial `V` response, MQTT `firmware` and Home Assistant device software version
+all report this build version. MQTT `firmware_protocol` remains
+`maxcube2ha-mqtt-13` to identify protocol compatibility independently; `build`
+is the build identifier and `build_date` is its UTC timestamp. This does not
+change device identity, pairings or EEPROM compatibility bytes.
+
 Non-secret firmware options live in [mqtt_config.h](mqtt_config.h): MQTT/discovery
 topic prefixes, device capacity, availability timeouts, radio queue limits and
 timezone handling. They are outside the retired local template.
@@ -306,9 +316,8 @@ so no Cube RAM or flash is used and no radio command is sent. Room metadata
 remains editable when the device is asleep/offline. An empty retained payload
 clears the assignment. Forget Device also clears its room topic.
 
-The dashboard groups by this room name when no HA area is assigned. Explicit HA
-areas take precedence; their names and assignments are managed by HA and are
-not automatically mirrored into MQTT. MQTT room names are independent of MAX!
+Home Assistant areas are managed in HA and are not automatically mirrored into
+MQTT room metadata. MQTT room names are independent of MAX!
 radio group IDs and do not create device bindings.
 
 Devices, names, groups, confirmed temperature/valve settings, display mode,

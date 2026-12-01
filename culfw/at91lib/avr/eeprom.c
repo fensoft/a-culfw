@@ -18,6 +18,11 @@
 #include <utility/assert.h>
 #include <utility/trace.h>
 #include <spi-flash/at45.h>
+#ifdef CUBE_RECOVERY
+#include <string.h>
+#include "recovery.h"
+#include "recovery_storage.h"
+#endif
 
 /// SPI driver instance.
 static Spid spid;
@@ -653,9 +658,25 @@ int16_t flash_init(void) {
 	TRACE_INFO("Waiting for a dataflash to be connected ...\n\r");
 	pDesc = 0;
 
+	unsigned int attempts = 0;
+#ifdef CUBE_RECOVERY
+    extern volatile unsigned int timestamp;
+    uint32_t detection_started = timestamp;
+#endif
 	while (!pDesc) {
 
-		pDesc = AT45_FindDevice(&at45, AT45_GetStatus(&at45));
+        unsigned char detect_status = AT45_GetStatus(&at45);
+        pDesc = AT45_FindDevice(&at45, detect_status);
+#ifdef CUBE_RECOVERY_TRIAL
+        ((volatile uint32_t *)0x20d000)[4] = detect_status;
+        ((volatile uint32_t *)0x20d000)[5] = attempts;
+#endif
+#ifdef CUBE_RECOVERY
+        ++attempts;
+        if ((uint32_t)(timestamp-detection_started) >= 1000 && !pDesc) return -1;
+#else
+        (void)attempts;
+#endif
 	}
 	TRACE_INFO("%s detected\n\r", at45.pDesc->name);
 
@@ -707,6 +728,26 @@ void dump_flash(void) {
 
 
 }
+
+#ifdef CUBE_RECOVERY
+/* Map the last 769 physical pages into 256-byte logical sectors. This keeps
+ * AT45 spare bytes and the first configuration/identity pages untouched. */
+static int recovery_address(uint32_t offset,uint32_t length,uint32_t *address) {
+  return at45.pDesc && rec_storage_address(AT45_PageSize(&at45),AT45_PageNumber(&at45),
+      REC_STAGE_FIRST_PAGE,offset,length,address);
+}
+int rec_store_read(uint32_t offset,void *data,uint32_t length) {
+  uint32_t address;
+  if (!recovery_address(offset,length,&address)) return 0;
+  AT45_Read(&at45,data,length,address); return 1;
+}
+int rec_store_write(uint32_t offset,const void *data,uint32_t length) {
+  uint32_t address; uint8_t transfer[256],check[256];
+  if (!recovery_address(offset,length,&address)) return 0;
+  memcpy(transfer,data,length); AT45_Write(&at45,transfer,length,address);
+  AT45_Read(&at45,check,length,address); return !memcmp(check,data,length);
+}
+#endif
 
 #ifdef HAS_MQTT
 uint8_t flash_geometry(uint16_t *page_size, uint16_t *page_count)

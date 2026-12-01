@@ -262,6 +262,7 @@ static void advanced_complete(device_t *d, const uint8_t *p)
     d->dirty = 1;
   }
   if (type == 0xf0) {
+    d->registry_loaded = 1; /* A pre-reset retained snapshot is no longer a valid baseline. */
     d->reset_cleanup = 1;
     d->config_known = d->valve_config_known = d->display_mode = d->week_known = 0; learn_group(d, 0, 2);
     d->week_publish = 127;

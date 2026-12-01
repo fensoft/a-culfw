@@ -23,5 +23,8 @@ void mqtt_diagnostics(mqtt_diagnostics_t *out);
 
 /* Application callbacks, called outside the radio transmit path. */
 void max_mqtt_connected(void);
+/* Snapshot delivery preserves RETAIN metadata; live recovery requests are not
+ * evidence that the broker's startup retained baseline has been received. */
+void max_mqtt_snapshot(const char *topic, const char *payload, uint8_t retained);
 void max_mqtt_message(const char *topic, const char *payload);
 #endif

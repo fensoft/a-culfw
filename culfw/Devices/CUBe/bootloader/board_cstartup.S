@@ -79,7 +79,31 @@ fiqVector:
 /// AIC.
 //------------------------------------------------------------------------------
 fiqHandler:
+#ifdef CUBE_RECOVERY_TRIAL
+        ldr     r8, =0xfffa0020
+        ldr     r9, [r8]
+        ldr     r8, =0x20d004
+        ldr     r9, [r8]
+        subs    r9, r9, #1
+        str     r9, [r8]
+        bne     9f
+        /* Disconnect USB before resetting back into immutable ROM. */
+        ldr     r8, =0xfffff400
+        mov     r9, #0x2000
+        str     r9, [r8, #0x34]
+        str     r9, [r8, #0x10]
+        str     r9, [r8]
+        ldr     r9, =5000000
+8:      subs    r9, r9, #1
+        bne     8b
+        ldr     r8, =0xfffffd00
+        ldr     r9, =0xa5000005
+        str     r9, [r8]
+        b       .
+9:      subs    pc, lr, #4
+#else
         b       fiqHandler
+#endif
 	
 //------------------------------------------------------------------------------
 /// Handles incoming interrupt requests by branching to the corresponding
@@ -103,6 +127,7 @@ irqHandler:
         stmfd   sp!, {r1-r3, r4, r12, lr}
         mov     lr, pc
         bx      r0
+
         ldmia   sp!, {r1-r3, r4, r12, lr}
         msr     CPSR_c, #ARM_MODE_IRQ | I_BIT
 
@@ -138,6 +163,7 @@ resetHandler:
         ldr     r0, =checkbootloader
         mov     lr, pc
         bx      r0
+        mov     r5, r0
 
 	    ldr     r0, =LowLevelInit
         mov     lr, pc
@@ -172,11 +198,17 @@ resetHandler:
         sub     r4, r4, #IRQ_STACK_SIZE
 
 /* Supervisor mode (interrupts enabled) */
+#ifdef CUBE_RECOVERY_TRIAL
+        msr     CPSR_c, #ARM_MODE_SVC
+#else
         msr     CPSR_c, #ARM_MODE_SVC | F_BIT
+#endif
         mov     sp, r4
 
 /* Branch to main()
  ******************/
+        ldr     r0, =boot_request
+        str     r5, [r0]
         ldr     r0, =main
         mov     lr, pc
         bx      r0

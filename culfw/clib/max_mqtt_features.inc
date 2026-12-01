@@ -331,7 +331,8 @@ static uint8_t extended_message(device_t *d, const char *suffix, const char *pay
     size_t len = strlen(payload), j;
     if (len >= sizeof(d->name)) { command_status(d, 7); return 1; }
     for (j = 0; j < len; ++j) if ((unsigned char)payload[j] < 32) { command_status(d, 7); return 1; }
-    strcpy(d->name, payload); group_metadata_changed(); d->discovery = 0; d->registry_dirty = 1;
+    strcpy(d->name, payload); d->registry_name_edited = 1;
+    group_metadata_changed(); d->discovery = 0; d->registry_dirty = 1;
     begin_command(d, "rename"); command_status(d, 10); return 1;
   }
   if (!strcmp(suffix, "/time/set")) {
@@ -476,7 +477,7 @@ static void registry_pack(device_t *d, char *out)
   for (j = 0; j < REGISTRY_BYTES; ++j) { out[j * 2] = hex[data[j] >> 4]; out[j * 2 + 1] = hex[data[j] & 15]; }
   out[REGISTRY_BYTES * 2] = 0;
 }
-static void restore_registry(const char *name, const char *payload)
+static void restore_registry_snapshot(const char *name, const char *payload, uint8_t retained)
 {
   uint8_t data[REGISTRY_BYTES], *p = data, i;
   uint32_t addr = parse_address(name);
@@ -529,12 +530,12 @@ static void restore_registry(const char *name, const char *payload)
   if (d->group_source > 3) return;
   d->week_publish = d->week_known;
   d->meta_dirty = d->availability_dirty = 1;
-  d->registry_loaded = 1;
+  d->registry_loaded = retained;
   d->registry_dirty = 1; /* Upgrade and confirm restored snapshots with QoS 1. */
   if (existing) {
     /* A fresh RF frame may beat the retained snapshot during startup. Merge
      * configuration while keeping the live measurements and observations. */
-    if (!existing->name[0]) strcpy(existing->name, d->name);
+    if (!existing->name[0] && !existing->registry_name_edited) strcpy(existing->name, d->name);
     if (!existing->group && !existing->group_source) { existing->group = d->group; existing->group_source = d->group_source; }
     if (!existing->config_known && !existing->config_pending) {
       memcpy(existing->temps, d->temps, 7); existing->config_known = d->config_known;
@@ -545,8 +546,13 @@ static void restore_registry(const char *name, const char *payload)
     for (i = 0; i < PEER_COUNT; ++i) if (d->peers[i].address) {
       peer_t *link = peer(existing, d->peers[i].address, 1);
       if (link) {
-        link->configured = d->peers[i].configured; link->type = d->peers[i].type;
-        link->observed |= d->peers[i].observed; link->removed = d->peers[i].removed; link->acknowledged = d->peers[i].acknowledged;
+        /* A delayed snapshot must not undo a fresh peer command or change
+         * the type/counter belonging to an outstanding request. */
+        if (!link->requested && !link->acknowledged) {
+          link->configured = d->peers[i].configured; link->type = d->peers[i].type;
+          link->removed = d->peers[i].removed; link->acknowledged = d->peers[i].acknowledged;
+        }
+        link->observed |= d->peers[i].observed;
         if (!link->seen) link->seen = d->peers[i].seen;
       }
     }
@@ -555,11 +561,15 @@ static void restore_registry(const char *name, const char *payload)
     }
     if (!existing->display_mode && !existing->display_pending) existing->display_mode = d->display_mode;
     if (!existing->serial[0]) { memcpy(existing->serial, d->serial, 11); existing->firmware = d->firmware; existing->device_type = d->device_type; }
-    existing->registry_loaded = existing->registry_dirty = existing->meta_dirty = 1;
+    /* Live recovery and our own broker loopback cannot finish startup restore. */
+    existing->registry_loaded = retained;
+    existing->registry_dirty = existing->meta_dirty = 1;
     existing->discovery = 0; existing->week_publish = existing->week_known;
   } else devices[count++] = *d; /* Restored devices stay offline until fresh RF. */
   group_metadata_changed();
 }
+static void restore_registry(const char *name, const char *payload)
+{ restore_registry_snapshot(name, payload, 1); }
 
 #ifdef HAS_MQTT_HA
 static uint8_t extended_discovery(device_t *d)

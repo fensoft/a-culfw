@@ -53,6 +53,9 @@
 #include "fncollection.h"
 
 #include "led.h"
+#ifdef CUBE_RECOVERY
+#include "recovery.h"
+#endif
 
 //#include "network.h"
 
@@ -76,6 +79,18 @@ static const Pin emacPins[] = {BOARD_EMAC_RUN_PINS};
 
 /// The DM9161 driver instance
 static Dm9161 gDm9161;
+#ifdef CUBE_RECOVERY_TRIAL
+void recovery_phy_snapshot(void) {
+  volatile uint32_t *debug=(volatile uint32_t *)0x20d040;
+  debug[0]=gDm9161.phyAddress;debug[1]=AT91C_BASE_EMAC->EMAC_NSR;
+  EMAC_EnableMdio();
+  for(unsigned i=0;i<6;i++){
+    unsigned value=0;
+    debug[2+i]=EMAC_ReadPhy(gDm9161.phyAddress,i,&value,10000)?value:0xdeaddead;
+  }
+  EMAC_DisableMdio();
+}
+#endif
 
 #define BUF ((struct uip_eth_hdr *)uip_buf)
 
@@ -163,6 +178,11 @@ network_read(void)
 void network_send(void)
 {
     unsigned char emac_rc;
+#ifdef CUBE_RECOVERY_TRIAL
+    ++((volatile uint32_t *)0x20d080)[0];
+    if(uip_len>=42&&uip_buf[12]==8&&uip_buf[13]==6)
+      memcpy((void *)0x20d140,uip_buf,42);
+#endif
 
     emac_rc = EMAC_Send( (void*)uip_buf, uip_len, (EMAC_TxCallback)0);
     if (emac_rc != EMAC_TX_OK) {
@@ -210,6 +230,19 @@ void ethernet_process(void) {
 
 
 		uip_len = network_read();
+#ifdef CUBE_RECOVERY_TRIAL
+        if(uip_len){
+          ++((volatile uint32_t *)0x20d080)[1];
+          if(uip_len>=42&&uip_buf[12]==8&&uip_buf[13]==6){
+            ++((volatile uint32_t *)0x20d080)[2];
+            memcpy((void *)0x20d100,uip_buf,42);
+          }
+          if(!rec_frame_valid(uip_buf,uip_len))++((volatile uint32_t *)0x20d080)[3];
+        }
+#endif
+#ifdef CUBE_RECOVERY
+        if(!rec_frame_valid(uip_buf,uip_len)){uip_len=0;return;}
+#endif
 
 		if(uip_len > 0) {
 

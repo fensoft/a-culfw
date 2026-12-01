@@ -12,7 +12,8 @@ void *uip_appdata;
 unsigned int events;
 static uint8_t sent[1600];
 static uint16_t sent_len;
-static int aborted, connects, messages;
+static int aborted, connects, messages, snapshot_messages;
+static uint8_t last_retained;
 static char last_topic[128], last_payload[96];
 static uint8_t storage[2][MQTT_SETTINGS_BYTES];
 uint8_t mqtt_settings_read(uint8_t b,uint8_t *data,uint16_t size) { memcpy(data,storage[b],size); return 1; }
@@ -39,11 +40,15 @@ void max_mqtt_message(const char *t, const char *p)
 {
   ++messages; strcpy(last_topic,t); strcpy(last_payload,p);
 }
+void max_mqtt_snapshot(const char *t, const char *p, uint8_t retained)
+{
+  ++snapshot_messages; last_retained=retained; max_mqtt_message(t,p);
+}
 static void event(unsigned int flags, const void *p, uint16_t len)
 {
   events=flags; input_len=len; uip_appdata=(void *)p; sent_len=0; mqtt_appcall();
 }
-static void start(void)
+static void start_subscription(uint8_t complete)
 {
   uint8_t connack[]={0x20,2,0,0};
 #ifdef HAS_MQTT_HA
@@ -64,8 +69,9 @@ static void start(void)
   assert(!contains(sent,sent_len,"homeassistant/status"));
 #endif
   event(ACKED,0,0); assert(!sent_len); /* no duplicate SUBSCRIBE before SUBACK */
-  event(NEWDATA,suback,sizeof(suback)); assert(mqtt_online());
+  if (complete) { event(NEWDATA,suback,sizeof(suback)); assert(mqtt_online()); }
 }
+static void start(void) { start_subscription(1); }
 static uint16_t publication(uint8_t *p, uint8_t flags, const char *name, const char *value)
 {
   size_t n=strlen(name), v=strlen(value), body=n+v+2;
@@ -74,6 +80,33 @@ static uint16_t publication(uint8_t *p, uint8_t flags, const char *name, const c
   do { p[pos++]=(body%128)|(body>=128?128:0); body/=128; } while(body);
   p[pos++]=n>>8; p[pos++]=n;
   memcpy(p+pos,name,n); pos+=n; memcpy(p+pos,value,v); return pos+v;
+}
+static void startup_snapshots_test(void)
+{
+  uint8_t buffer[256]; uint16_t len, first;
+  int before=messages, snapshots=snapshot_messages;
+#ifdef HAS_MQTT_HA
+  const uint8_t suback[]={0x90,8,0,1,0,0,0,0,0,0};
+#else
+  const uint8_t suback[]={0x90,7,0,1,0,0,0,0,0};
+#endif
+  start_subscription(0); assert(!mqtt_online());
+  len=publication(buffer,1,"max/bridge/devices/ABCDEF","startup snapshot");
+  event(NEWDATA,buffer,3); assert(messages==before);
+  event(NEWDATA,buffer+3,len-3);
+  assert(messages==before+1 && !strcmp(last_payload,"startup snapshot"));
+  assert(snapshot_messages==snapshots+1 && last_retained);
+  len=publication(buffer,1,"max/bridge/options","startup options");
+  event(NEWDATA,buffer,len); assert(messages==before+2 && last_retained);
+  len=publication(buffer,0,"max/ABCDEF/set","30"); event(NEWDATA,buffer,len);
+  len=publication(buffer,1,"max/ABCDEF/set","30"); event(NEWDATA,buffer,len);
+  len=publication(buffer,0,"max/bridge/devices/ABCDEF","early request"); event(NEWDATA,buffer,len);
+  assert(messages==before+2); /* No commands/recovery before subscription acknowledgement. */
+  memcpy(buffer,suback,sizeof(suback)); first=sizeof(suback);
+  len=publication(buffer+first,0,"max/bridge/devices/ABCDEF","ready recovery");
+  event(NEWDATA,buffer,first+len);
+  assert(mqtt_online() && messages==before+3 && !last_retained);
+  assert(snapshot_messages==snapshots+3 && !strcmp(last_payload,"ready recovery"));
 }
 int main(void)
 {
@@ -169,6 +202,8 @@ int main(void)
     assert(!connection && retry_delay>first_delay && diagnostics.authentication_failures==1);
     assert(diagnostics.connection_attempts==2 && diagnostics.disconnects==2);
   }
+  startup_snapshots_test();
+  mqtt_reconfigure(); event(0,0,0); /* Close the additional test connection. */
   assert(mqtt_settings_stage("ip","0.0.0.0") && mqtt_settings_save());
   mqtt_reconfigure();mqtt_task();assert(!connection); /* also handles a pending TCP SYN */
   puts("transport OK");

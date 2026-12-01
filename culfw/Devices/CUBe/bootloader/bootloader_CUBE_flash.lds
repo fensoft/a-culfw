@@ -38,7 +38,7 @@ ENTRY(entry)
 MEMORY
 {
     sram (W!RX) : ORIGIN = 0x200000, LENGTH = 0x10000
-    flash (RX) : ORIGIN = 0x100000, LENGTH = 0x40000
+    flash (RX) : ORIGIN = 0x100000, LENGTH = 0x10000
 }
 
 SECTIONS
@@ -75,14 +75,15 @@ SECTIONS
         _srelocate = .;
         *(.vectors)
         *(.ramfunc)
-        *(.data)
+        *(.data .data.*)
         . = ALIGN(4);
         _erelocate = .;
     } >sram
 
     .bss (NOLOAD) : {
         _szero = .;
-        *(.bss)
+        *(.bss .bss.*)
+        *(COMMON)
         . = ALIGN(4);
         _ezero = .;
     } >sram
@@ -91,4 +92,6 @@ SECTIONS
     _sstack = 0x210000;
 }
 end = .;
+ASSERT(LOADADDR(.relocate) + SIZEOF(.relocate) <= 0x110000, "Recovery bootloader exceeds 64 KiB")
+ASSERT(_ezero <= 0x20e000, "Recovery bootloader leaves less than 8 KiB for stack")
 

@@ -470,6 +470,9 @@ version(char *in)
 #ifdef HAS_DUDETTE
   DS_P( PSTR(" Dudette=1") );   // grammar version, last word of the line
 #endif
+#ifdef CUBE_RECOVERY_LAYOUT
+  DS_P(PSTR(" (Recovery: 4)"));
+#endif
   DNL();
 }
 

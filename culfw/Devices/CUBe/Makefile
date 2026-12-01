@@ -47,6 +47,11 @@ CPUFLAGS = -mcpu=arm7tdmi-s
 OPTFLAGS = -Os -fno-isolate-erroneous-paths-dereference
 DEBUGFLAGS = -DTRACE_LEVEL=4 -DDBGU_UNIT_IN
 CFLAGS = -Wall -Wno-strict-aliasing -Wno-unused-but-set-variable -mlong-calls -ffunction-sections -std=c99 -Dflash -D$(OUTPUT) -D$(DEVICE_ID) $(DEBUGFLAGS) -g $(GENDEPFLAGS)
+PYTHON ?= python3
+CFLAGS += -include .build-version.h
+ifneq ($(RECOVERY_BUILD),)
+CFLAGS += -DBUILD_NUMBER=\"$(RECOVERY_BUILD)\"
+endif
 
 NO_CREDITS ?= 1
 ifeq ($(NO_CREDITS),1)
@@ -100,6 +105,12 @@ ALLTHUMBSRCSUNOPT :=
 $(eval $(call expand_dir,))
 
 OBJS := $(patsubst %.S,%.o,$(ALLSRCS:%.c=%.o)) $(ALLTHUMBSRCS:.c=.thumb.o)
+
+.PHONY: FORCE_BUILD_METADATA
+.build-version.h: FORCE_BUILD_METADATA ../../scripts/build_metadata.py ../../version.h
+	"$(PYTHON)" ../../scripts/build_metadata.py --project-dir ../.. --output-header $@
+
+$(OBJS): .build-version.h
 
 CUBE_BL:
 	make OUTPUT=CUBE_BL LINK=CUBE_BL target
