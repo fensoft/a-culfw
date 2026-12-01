@@ -5,7 +5,7 @@
 #include "../recovery_http.h"
 static unsigned sectors,aborts;static int result=2;
 const char *rec_error(void){return "staging region is not erased or owned";}
-int rec_receive(uint8_t source,const uint8_t *sector){assert(source==REC_NET);assert(sector[0]==0x55);++sectors;return result;}
+int rec_receive(uint8_t source,const uint8_t sector[512]){assert(source==REC_NET);assert(sector[0]==0x55);++sectors;return result;}
 void rec_abort(uint8_t source){assert(source==REC_NET);++aborts;}
 static void feed(rec_http *s,const char *text){rec_http_feed(s,(const uint8_t *)text,strlen(text));}
 int main(void){

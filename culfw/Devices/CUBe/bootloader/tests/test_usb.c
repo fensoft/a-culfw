@@ -4,7 +4,7 @@
 #include <string.h>
 #include "../recovery.h"
 static unsigned calls,callbacks;static int receive_result;
-int rec_receive(uint8_t source,const uint8_t *sector){assert(source==REC_USB&&sector);++calls;return receive_result;}
+int rec_receive(uint8_t source,const uint8_t sector[512]){assert(source==REC_USB&&sector);++calls;return receive_result;}
 #include "../MSDLun.c"
 static void completed(void *arg,unsigned char status,unsigned int transferred,unsigned int remaining){
   (void)arg;assert(status==0);assert(transferred==512&&remaining==0);++callbacks;
