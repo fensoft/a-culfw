@@ -5,7 +5,7 @@
 
 #include "board.h"                      // for HAS_ETHERNET
 
-volatile extern uint32_t ticks;  // 1/125 sec resolution
+extern volatile uint32_t ticks;  // 1/125 sec resolution
 void gettime(char*);
 void Minute_Task(void);
 void get_timestamp(uint32_t *ts);
