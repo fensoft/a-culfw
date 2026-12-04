@@ -802,7 +802,9 @@ static void extensions_task(void)
     }
     if (diagnostics_due) d->meta_dirty = 1;
     if (!d->forget_step && !device_resetting(d) && d->kind < 3 && now && d->available && (d->sync_due || !d->last_sync || now - d->last_sync >= 86400UL) &&
-        radio_count < RADIO_QUEUE) {
+        /* Time packets leave two slots for other commands. Defer silently
+         * rather than letting an automatic retry overwrite the user status. */
+        radio_count < RADIO_QUEUE - 2) {
       uint8_t payload[5];
       time_payload(now, payload);
       uint8_t slot = queue_packet(d->address, d->group, 3, payload, 5);

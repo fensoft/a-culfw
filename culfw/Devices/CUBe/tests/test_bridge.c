@@ -209,6 +209,34 @@ static void advanced_tests(void)
 #include "test_mqtt_persistence.inc"
 #include "test_groups.inc"
 
+static void time_sync_backpressure_tests(void)
+{
+  unsigned int i;
+  memset(devices, 0, sizeof(devices));
+  memset(radio, 0, sizeof(radio));
+  count = RADIO_QUEUE; radio_head = radio_count = radio_transmitting = 0;
+  ticks = 125UL * 100; utc_clock = 1767225600UL;
+  max_mqtt_identity(&gateway_identity);
+  for (i = 0; i < count; ++i) {
+    device_t *d = &devices[i];
+    d->address = 0x100000 + i; d->kind = 1;
+    d->seen = d->available = 1; d->last_tick = ticks;
+    d->command_state = 10; /* Preserve the previous user command result. */
+  }
+  extensions_task();
+  assert(radio_count == RADIO_QUEUE - 2);
+  for (i = 0; i < count; ++i) assert(devices[i].command_state == 10);
+  for (i = RADIO_QUEUE - 2; i < count; ++i) assert(!devices[i].last_sync);
+  while (radio_count) complete_head(2);
+  extensions_task();
+  assert(radio_count == 2);
+  for (i = 0; i < count; ++i) {
+    assert(devices[i].last_sync == utc_clock);
+    assert(devices[i].command_state == 10);
+  }
+  puts("time synchronization backpressure OK");
+}
+
 int main(void)
 {
   uint8_t radiator[]={0x81,42,43,0,215}, wall[]={0,0,40,1,12};
@@ -302,6 +330,7 @@ int main(void)
   mqtt_persistence_tests();
   visibility_and_battery_tests();
   group_partner_tests();
+  time_sync_backpressure_tests();
   puts("bridge OK");
   return 0;
 }
