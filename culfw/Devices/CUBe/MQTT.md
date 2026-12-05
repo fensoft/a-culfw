@@ -184,6 +184,14 @@ Radio addresses use six uppercase hexadecimal digits.
 
 ## Cube information
 
+The front Ethernet LED (D2) gives an approximately 24 ms pulse for each MAX!
+868 MHz frame received or successfully transmitted, including automatic ACKs.
+It indicates radio activity rather than Ethernet packets. Bursts extend the pulse
+until 24 ms after the most recent event; no blocking delay is used. The output
+state is sampled before the first event and restored afterward. An initially
+lit LED briefly turns off, then stays lit; bursts never replace that baseline
+with the temporary pulse state.
+
 The MAX! Cube device in Home Assistant includes diagnostic entities for its MAC
 address, current IPv4 address, recovered MAX! radio address, serial number, MQTT broker,
 firmware revision, uptime, known/online device counts, low battery device count, radio queue depth,

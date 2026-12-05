@@ -42,6 +42,10 @@ void HAL_LED_Set(LED_List led, LED_State state) {
   }
 }
 
+LED_State HAL_LED_Get(LED_List led) {
+  return led < LED_COUNT && !PIO_GetOutputDataStatus(&pinsLeds[led]) ? LED_on : LED_off;
+}
+
 void HAL_LED_Toggle(LED_List led) {
   if(led < LED_COUNT) {
     if(PIO_GetOutputDataStatus(&pinsLeds[led]))

@@ -26,6 +26,7 @@
 
 #define LED2_ON()       HAL_LED_Set(1,LED_on)
 #define LED2_OFF()      HAL_LED_Set(1,LED_off)
+#define LED2_IS_ON()    (HAL_LED_Get(1) == LED_on)
 #define LED2_TOGGLE()   HAL_LED_Toggle(1)
 
 #define LED3_ON()       HAL_LED_Set(2,LED_on)

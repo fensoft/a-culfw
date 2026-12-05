@@ -14,6 +14,7 @@ static void moritz_async_finish(uint8_t success)
 {
   uint8_t owner = moritz_tx.owner;
   moritz_tx.stage = 0;
+  if (success) moritz_radio_activity();
   if (!success) {
     ccStrobe(CC1100_SIDLE); ccStrobe(CC1100_SFTX); ccStrobe(CC1100_SRX);
     DS_P(PSTR("ZERRTX\r\n"));
@@ -55,6 +56,7 @@ uint8_t moritz_mqtt_send(const uint8_t *data, uint8_t preamble)
 void moritz_async_task(void)
 {
   uint8_t state, length, i;
+  moritz_radio_activity_task();
   if (!moritz_tx.stage && moritz_ack_pending && (int32_t)(ticks - moritz_ack_ready) >= 0) {
     memcpy(moritz_tx.data, moritz_ack, sizeof(moritz_ack)); moritz_ack_pending = 0;
     moritz_tx.preamble = moritz_tx.owner = 0; moritz_tx.stage = 1; moritz_tx.ready = moritz_tx.since = ticks;

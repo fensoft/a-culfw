@@ -89,6 +89,7 @@ static uint8_t autoAckAddr[3] = {0, 0, 0};
 static uint8_t fakeWallThermostatAddr[3] = {0, 0, 0};
 static uint32_t lastSendingTicks = 0;
 #ifdef HAS_MQTT
+#include "rf_moritz_led.inc"
 #include "rf_moritz_async.inc"
 #include "rf_moritz_rx.inc"
 #endif
@@ -222,6 +223,9 @@ rf_moritz_task(void)
 
     CC1100_DEASSERT;
 
+#ifdef HAS_MQTT
+    moritz_radio_activity();
+#endif
     moritz_handleAutoAck(enc);
 #ifdef HAS_MQTT
     max_mqtt_receive(enc, rssi);

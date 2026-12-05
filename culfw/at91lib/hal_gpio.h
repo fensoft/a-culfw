@@ -60,6 +60,7 @@ void HAL_GPIO_Init(void);
 
 void HAL_LED_Init(void);
 void HAL_LED_Set(LED_List led, LED_State state);
+LED_State HAL_LED_Get(LED_List led);
 void HAL_LED_Toggle(LED_List led);
 
 void hal_CC_GDO_init(uint8_t cc_num, uint8_t mode);

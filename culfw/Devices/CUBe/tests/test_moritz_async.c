@@ -20,6 +20,9 @@ static uint32_t ticks,lastSendingTicks;
 static uint16_t credit_10ms=3600;
 static uint8_t moritz_on=1, hardware=MARCSTATE_RX, deny_cca, unstable;
 static unsigned int writes, completions, failures;
+static unsigned int activity_pulses;
+void moritz_radio_activity(void) { ++activity_pulses; }
+void moritz_radio_activity_task(void) {}
 static uint8_t wire[32];
 static void rf_moritz_init(void) { moritz_on=1; hardware=MARCSTATE_RX; }
 static uint8_t ccStrobe(uint8_t command)
@@ -45,16 +48,19 @@ int main(void)
   ++ticks;moritz_async_task(); assert(writes==13 && wire[12]==43 && !completions);
   assert(credit_10ms==3491); /* Includes the one-second preamble exactly once. */
   hardware=MARCSTATE_RX; ++ticks;moritz_async_task();assert(completions==1 && !moritz_async_busy());
+  assert(activity_pulses == 1);
   writes=0; assert(moritz_mqtt_send(packet,0)); moritz_async_task(); assert(moritz_tx.stage==1);
   ticks+=3;moritz_async_task();moritz_async_task();assert(writes==13);
   ticks+=32;moritz_async_task();assert(failures==1 && !moritz_async_busy());
   writes=0;deny_cca=1;assert(moritz_mqtt_send(packet,1));ticks+=3;moritz_async_task();ticks+=32;moritz_async_task();
   assert(failures==2 && !writes);deny_cca=0;
+  assert(activity_pulses == 1); /* Failed transmissions are not radio frames. */
   assert(moritz_mqtt_send(packet,1));moritz_mqtt_cancel();assert(!moritz_async_busy() && completions==3);
   /* ACKs retain their own buffer and wait at least 20 ms without blocking. */
   memcpy(moritz_ack,packet,12);moritz_ack_pending=1;moritz_ack_ready=ticks+3;
   moritz_async_task();assert(!moritz_tx.stage);ticks+=3;moritz_async_task();moritz_async_task();
   hardware=MARCSTATE_RX;++ticks;moritz_async_task();assert(!moritz_async_busy() && completions==3);
+  assert(activity_pulses == 2); /* Successful auto-ACKs count too. */
   /* Tick wraparound does not skip a preamble. */
   ticks=0xfffffff0UL;lastSendingTicks=0;writes=0;assert(moritz_mqtt_send(packet,1));
   moritz_async_task();moritz_async_task();ticks+=124;moritz_async_task();assert(!writes);

@@ -79,3 +79,6 @@ recovery-signing-key.pem
 *-private-key.pem
 /culfw/Devices/CUBe/bootloader/recovery_local.mk
 /culfw/Devices/CUBe/recovery-output/
+
+# Local archived investigations and notes
+/old/
