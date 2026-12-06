@@ -6,7 +6,7 @@ static const char *const day_names[7] = {
 };
 static const char *const command_states[] = {
   "idle", "pending", "sent", "acknowledged", "rejected", "timeout", "queue_full",
-  "invalid", "configuration_unknown", "busy", "saved", "clock_unset", "identity_unavailable", "waiting_credits", "queue_expired"
+  "invalid", "configuration_unknown", "busy", "saved", "clock_unset", "identity_unavailable", "waiting_credits", "queue_expired", "confirmed"
 };
 
 static void command_status(device_t *d, uint8_t state)
@@ -17,6 +17,7 @@ static void command_status(device_t *d, uint8_t state)
 static void begin_command(device_t *d, const char *label)
 {
   ++d->sequence;
+  d->confirmation_pending = 0;
   strncpy(d->command, label, sizeof(d->command) - 1);
   d->command[sizeof(d->command) - 1] = 0;
   command_status(d, 1);
@@ -263,7 +264,10 @@ static void command_complete(radio_t *r, uint8_t result)
     }
   }
   if (r->report && d->sequence == r->sequence && r->last_part) {
-    command_status(d, p[3] == 0x10 && d->week_failed ? d->week_failed : result);
+    /* A delayed ACK/timeout is weaker evidence than an already received value. */
+    if (d->command_state != 15)
+      command_status(d, p[3] == 0x10 && d->week_failed ? d->week_failed : result);
+    if (result != 3 && result != 2) d->confirmation_pending = 0;
   }
   d->meta_dirty = 1;
 }
@@ -704,6 +708,8 @@ static void attributes(device_t *d)
   snprintf(json, sizeof(json), "{\"name\":\"%s\",\"group_id\":%s,\"last_destination\":\"%s\","
       "\"command_status\":\"%s\",\"command\":\"%s\",\"command_sequence\":%u,\"config_temperatures\":\"%s\",",
       name, group, dest, command_states[d->command_state], d->command, d->sequence, config);
+  snprintf(part, sizeof(part), "\"command_confirmation\":\"%s\",", d->command_state == 15 ? "radio_value" : "none");
+  strcat(json, part);
   if (d->last_seen) snprintf(part, sizeof(part), "\"last_seen\":\"%s\",\"last_seen_unix\":%u,", stamp, (unsigned int)d->last_seen);
   else strcpy(part, "\"last_seen\":null,\"last_seen_unix\":null,");
   strcat(json, part);

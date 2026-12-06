@@ -22,6 +22,8 @@ static uint8_t battery_led;
 void max_mqtt_battery_led(uint8_t active) { battery_led = active; }
 uint32_t max_mqtt_now(void) { return utc_clock; }
 void max_mqtt_set_clock(uint32_t utc) { utc_clock=utc; }
+const char *max_mqtt_clock_source(void) { return utc_clock ? "mqtt" : "unset"; }
+uint32_t max_mqtt_clock_age(void) { return 12; }
 const mqtt_settings_t *mqtt_settings_active(void)
 {
   static const mqtt_settings_t settings={ {10,68,69,5},1883,"","" };
@@ -196,7 +198,7 @@ static void advanced_tests(void)
     bridge_info_dirty=1; busy=1; bridge_step(); assert(bridge_info_dirty);
     busy=0; bridge_step(); assert(!bridge_info_dirty);
   }
-  for(i=0;i<RADIO_QUEUE;++i) max_mqtt_message("max/ABCDEF/set","20");
+  for(i=0;i<RADIO_QUEUE;++i) { max_mqtt_message("max/ABCDEF/set","20"); radio[(radio_head+radio_count-1)%RADIO_QUEUE].attempts=1; }
   max_mqtt_message("max/ABCDEF/set","21"); assert(radio_count==RADIO_QUEUE && d->command_state==6);
   radio_count=0; gateway_identity.valid=0; gateway_identity.radio_address=0;
   max_mqtt_message("max/ABCDEF/set","20"); assert(!radio_count && d->command_state==12);
@@ -235,6 +237,71 @@ static void time_sync_backpressure_tests(void)
     assert(devices[i].command_state == 10);
   }
   puts("time synchronization backpressure OK");
+}
+
+static void roadmap_tests(void)
+{
+  uint8_t value[]={1,42,44,0,215};
+  device_t *d;
+  max_mqtt_network_t network;
+  uint8_t i;
+  memset(devices,0,sizeof(devices)); memset(radio,0,sizeof(radio));
+  count=radio_count=radio_head=radio_transmitting=0; ticks=1250;
+  frame(0x60,0xabcdef,value,5); d=find(0xabcdef);
+  max_mqtt_message("max/ABCDEF/set","20");
+  max_mqtt_message("max/ABCDEF/set","22");
+  assert(radio_count==1 && radio[radio_head].data[11]==(0x40|44));
+  frame(0x60,0xabcdef,value,5);
+  assert(d->command_state==1); /* old matching state is not a confirmation */
+  radio_task(); complete_head(3);
+  attributes(d); assert(strstr(json,"\"command_confirmation\":\"none\""));
+  value[2]=40; frame(0x60,0xabcdef,value,5); assert(d->command_state==3);
+  value[2]=44; frame(0x60,0xabcdef,value,5);
+  attributes(d); assert(strstr(json,"\"command_status\":\"confirmed\""));
+  assert(strstr(json,"\"command_confirmation\":\"radio_value\""));
+  max_mqtt_message("max/ABCDEF/set","22"); radio_task();
+  frame(0x60,0xabcdef,value,5); assert(d->command_state==15);
+  complete_head(3); assert(d->command_state==15); /* late ACK cannot erase readback */
+  max_mqtt_message("max/ABCDEF/set","20"); radio_task();
+  max_mqtt_message("max/ABCDEF/set","21");
+  assert(radio_count==2); /* already-sent packet is immutable */
+  max_mqtt_network(&network); bridge_info(&network);
+  assert(strstr(json,"\"radio_queue_items\":[{\"address\":\"ABCDEF\""));
+  assert(strstr(json,"\"clock_source\":"));
+  assert(strstr(json,"\"clock_sync_age_seconds\":"));
+  printf("max/bridge/info\t%s\n",json);
+  value[2]=40; frame(0x60,0xabcdef,value,5);
+  assert(d->command_state==1); /* old sent sequence cannot confirm newer request */
+  radio_count=radio_head=radio_transmitting=0;
+  radio_head=6;
+  frame(0x60,0x112233,value,5);
+  max_mqtt_message("max/ABCDEF/set","20");
+  max_mqtt_message("max/112233/set","21");
+  max_mqtt_message("max/ABCDEF/set","22");
+  assert(radio_count==2 && radio[6].data[11]==(0x40|44));
+  assert(address(radio[7].data+7)==0x112233);
+  queue_command(0xabcdef,0,0x22,2);
+  max_mqtt_message("max/ABCDEF/set","23");
+  assert(radio_count==4 && radio[6].data[11]==(0x40|44));
+  assert(radio[0].data[3]==0x22 && radio[1].data[11]==(0x40|46));
+  radio_count=0; radio_head=0;
+  max_mqtt_message("max/ABCDEF/set","20"); radio_transmitting=1;
+  max_mqtt_message("max/ABCDEF/set","21");
+  assert(radio_count==2 && radio[0].data[11]==(0x40|40));
+  radio_count=radio_head=radio_transmitting=0;
+  max_mqtt_message("max/ABCDEF/set","20");
+  for (i=1;i<RADIO_QUEUE;++i) queue_command(0x200000+i,0,0x40,40);
+  max_mqtt_message("max/ABCDEF/set","22");
+  assert(radio_count==RADIO_QUEUE && radio[0].data[11]==(0x40|44) && d->command_state==1);
+  radio[0].wake_sent=1;
+  max_mqtt_message("max/ABCDEF/set","23");
+  assert(radio_count==RADIO_QUEUE && radio[0].data[11]==(0x40|44) && d->command_state==6);
+  radio_count=radio_head=radio_transmitting=0;
+  begin_command(d,"vacation");
+  queue_packet(d->address,0,0x40,(uint8_t[]){0x80|40,1,1,1},4);
+  max_mqtt_message("max/ABCDEF/set","22");
+  assert(radio_count==2 && radio[0].data[0]==14); /* vacation is not a setpoint */
+  radio_count=radio_head=radio_transmitting=0;
 }
 
 int main(void)
@@ -302,11 +369,11 @@ int main(void)
   max_mqtt_message("max/ABCDEF/mode/set","off");
   assert(radio[radio_head].data[11]==0x49);
   max_mqtt_message("max/ABCDEF/preset/set","boost");
-  assert(radio[(radio_head+1)%RADIO_QUEUE].data[11]==0xc0);
+  assert(radio_count==1 && radio[radio_head].data[11]==0xc0);
   radio_task();
   { uint8_t ack[12]={11,0,0,2,0xab,0xcd,0xef,0x12,0x34,0x56,0,0};
     ack[1]=radio[radio_head].data[1]; max_mqtt_receive(ack,180);
-    assert(radio_count==1); /* matching ACK removes exactly the outstanding command */
+    assert(radio_count==0); /* matching ACK removes exactly the outstanding command */
   }
   radio_count=0;
   max_mqtt_message("max/bridge/pair/set","PRESS");
@@ -331,6 +398,7 @@ int main(void)
   visibility_and_battery_tests();
   group_partner_tests();
   time_sync_backpressure_tests();
+  roadmap_tests();
   puts("bridge OK");
   return 0;
 }

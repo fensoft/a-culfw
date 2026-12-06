@@ -4,6 +4,8 @@
 /* UTC Unix seconds, or zero until the clock has been synchronized. */
 uint32_t max_mqtt_now(void);
 void max_mqtt_set_clock(uint32_t utc);
+const char *max_mqtt_clock_source(void);
+uint32_t max_mqtt_clock_age(void);
 typedef struct {
   uint8_t mac[6], ip[4], netmask[4], gateway[4], dhcp;
   uint16_t tcp_port;

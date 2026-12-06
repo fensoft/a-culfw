@@ -33,6 +33,10 @@ Primary areas:
   Inspect and migrate persistence layouts deliberately if a change requires it.
 - Respect radio queue reservations. Automatic clock sync must defer while the
   queue is at `RADIO_QUEUE - 2`, preserving slots and device command statuses.
+- Queue coalescing applies only to eligible unsent/unwoken setpoint jobs. Vacation
+  packets share radio type `0x40` and must not be coalesced as simple setpoints.
+  A radio ACK is not value confirmation; only a matching post-send report for
+  the current sequence can mark a setpoint confirmed.
 
 ## Console and hardware precautions
 

@@ -53,6 +53,9 @@ ntp_time_t ntp_tm2sec(tm_t *t);
 
 extern ntp_time_t   ntp_sec;
 extern uint8_t ntp_synchronized;
+/* Provenance follows every accepted clock update; ticks is monotonic at 125 Hz. */
+extern uint8_t ntp_clock_source; /* 0 unset, 1 NTP, 2 MQTT, 3 console */
+extern uint32_t ntp_sync_tick;
 extern uint8_t  ntp_hsec;
 extern  int8_t  ntp_gmtoff;
 extern struct uip_udp_conn *ntp_conn;

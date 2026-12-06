@@ -18,7 +18,7 @@ def unique_object(pairs):
     return result
 
 with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
-    for name, flags in (("boot", []), ("moritz_rx", []), ("moritz_async", []), ("radio_led", []), ("cdc", []), ("identity", []), ("settings", []), ("transport", []), ("bridge", []), ("bridge", ["-DNO_CREDITS"]), ("transport", ["-DTEST_WITHOUT_HA"]), ("bridge", ["-DTEST_WITHOUT_HA"])):
+    for name, flags in (("clock", []), ("boot", []), ("moritz_rx", []), ("moritz_async", []), ("radio_led", []), ("cdc", []), ("identity", []), ("settings", []), ("transport", []), ("bridge", []), ("bridge", ["-DNO_CREDITS"]), ("transport", ["-DTEST_WITHOUT_HA"]), ("bridge", ["-DTEST_WITHOUT_HA"])):
         binary = Path(folder) / (name + (".exe" if sys.platform == "win32" else ""))
         version_flags = ['-DVERSION="v11-dev-42"', '-DBUILD_NUMBER="42"'] if name == "bridge" else []
         subprocess.run(compiler + flags + version_flags + ["-std=c99", "-Wall", "-Wextra", "-Werror", "-g",

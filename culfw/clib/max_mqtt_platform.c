@@ -66,7 +66,15 @@ void max_mqtt_set_clock(uint32_t utc)
   ntp_sec = utc + 2208988800UL;
   ntp_hsec = 0;
   ntp_synchronized = 1;
+  ntp_clock_source = 2; ntp_sync_tick = ticks;
 }
+const char *max_mqtt_clock_source(void)
+{
+  static const char *const sources[] = {"unset", "ntp", "mqtt", "console"};
+  return sources[ntp_synchronized && ntp_clock_source <= 3 ? ntp_clock_source : 0];
+}
+uint32_t max_mqtt_clock_age(void)
+{ return (uint32_t)(ticks - ntp_sync_tick) / 125; }
 void max_mqtt_network(max_mqtt_network_t *network)
 {
   memcpy(network->mac, uip_ethaddr.addr, 6);

@@ -42,6 +42,7 @@ typedef struct {
   uint8_t week_known, week_pending, week_day, week_parts, week_failed, week_publish;
   uint8_t week[7][PROFILE_BYTES], pending_week[PROFILE_BYTES], profile_status[7];
   uint8_t command_state, battery_known, group_source;
+  uint8_t confirmation_pending, confirmation_value, confirmation_counter;
   char name[32], command[24];
   peer_t peers[PEER_COUNT];
   uint8_t valve_config[4], valve_config_known, valve_pending;
@@ -54,7 +55,7 @@ typedef struct {
   int rssi;
 } device_t;
 typedef struct {
-  uint8_t data[30], attempts, wake, wake_sent, wake_counter, last_part, report;
+  uint8_t data[30], attempts, wake, wake_sent, wake_counter, last_part, report, setpoint;
   uint16_t sequence;
   uint32_t sent, created;
 } radio_t;
@@ -128,17 +129,28 @@ static void device_id(char *id, uint32_t addr)
 static uint8_t queue_packet(uint32_t dest, uint8_t group, uint8_t type,
     const uint8_t *payload, uint8_t length)
 {
-  uint8_t *p, slot;
+  uint8_t *p, slot, i, replacement = 0;
   device_t *d = find(dest);
+  uint8_t setpoint = type == 0x40 && length == 1 && d && !strcmp(d->command, "set_temperature");
   if (!gateway_identity.valid) { if (d) command_status(d, 12); return 0; }
-  if (length > 19 || radio_count == RADIO_QUEUE ||
+  /* Replace in place only before any wake/send activity. A later same-device
+   * job is an ordering barrier; unrelated jobs retain their slots. */
+  if (setpoint) for (i = radio_count; i; --i) {
+    slot = (radio_head + i - 1) % RADIO_QUEUE;
+    if (address(radio[slot].data + 7) != dest) continue;
+    if (radio[slot].setpoint && !radio[slot].attempts &&
+        !radio[slot].wake_sent && !(slot == radio_head && radio_transmitting)) replacement = slot + 1;
+    break;
+  }
+  if (length > 19 || (!replacement && radio_count == RADIO_QUEUE) ||
       ((type == 0x10 || type == 3) && radio_count >= RADIO_QUEUE - 2)) {
     if (d) command_status(d, 6);
     return 0;
   }
-  slot = (radio_head + radio_count++) % RADIO_QUEUE;
+  slot = replacement ? replacement - 1 : (radio_head + radio_count++) % RADIO_QUEUE;
   memset(&radio[slot], 0, sizeof(radio[slot]));
   radio[slot].created = ticks;
+  radio[slot].setpoint = setpoint;
   p = radio[slot].data;
   p[0] = 10 + length; p[1] = ++counter;
   p[2] = group ? 4 : 0; p[3] = type;
@@ -268,6 +280,14 @@ void max_mqtt_receive(const uint8_t *p, uint8_t rssi)
     }
   }
   advanced_receive(d, p);
+  /* Reported state, not the requested value or a bare ACK, confirms a command.
+   * The pending value is installed only after the current sequence was sent. */
+  if (d->confirmation_pending && (type == 0x60 || type == 0x70 ||
+      (type == 2 && p[1] == d->confirmation_counter && dest == GATEWAY)) &&
+      d->mode == (d->confirmation_value >> 6) &&
+      (!(d->confirmation_value & 63) || (data[2] & 127) == (d->confirmation_value & 63))) {
+    d->confirmation_pending = 0; command_status(d, 15);
+  }
   d->dirty = 1;
 }
 
@@ -494,7 +514,13 @@ void max_mqtt_transmitted(uint8_t success)
   if (success && r->wake) { r->wake_sent = 1; return; }
   ++r->attempts;
   d = find(address(r->data + 7));
-  if (success && d && r->report && d->sequence == r->sequence) command_status(d, 2);
+  if (success && d && r->report && d->sequence == r->sequence) {
+    if (d->command_state != 15) command_status(d, 2);
+    if (r->setpoint && d->command_state != 15) {
+      d->confirmation_pending = 1; d->confirmation_value = r->data[11];
+      d->confirmation_counter = r->data[1];
+    }
+  }
   if (success && r->data[3] == 3) {
     command_complete(r, 2); /* Time information has no application ACK. */
     radio_head = (radio_head + 1) % RADIO_QUEUE; --radio_count;

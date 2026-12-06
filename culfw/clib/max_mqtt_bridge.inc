@@ -62,6 +62,42 @@ static void bridge_info(const max_mqtt_network_t *network)
   snprintf(part, sizeof(part), "\"utc_offset_minutes\":%d,\"eu_dst\":%s,",
       MQTT_UTC_OFFSET_MINUTES, MQTT_EU_DST ? "true" : "false");
   strcat(json, part);
+  snprintf(json + strlen(json), sizeof(json) - strlen(json),
+      "\"clock_source\":\"%s\",\"clock_sync_age_seconds\":", max_mqtt_clock_source());
+  if (utc) snprintf(part, sizeof(part), "%u,", (unsigned int)max_mqtt_clock_age());
+  else strcpy(part, "null,");
+  strcat(json, part);
+  strcat(json, "\"radio_queue_items\":[");
+  for (i = 0; i < radio_count; ++i) {
+    radio_t *r = &radio[(radio_head + i) % RADIO_QUEUE];
+    const char *label, *reason = "queued";
+    switch (r->data[3]) {
+    case 0x40: label = r->setpoint ? "set_temperature" : "vacation"; break;
+    case 0x10: label = "week_profile"; break;
+    case 0x11: label = "config_temperatures"; break;
+    case 0x12: label = "config_valve"; break;
+    case 0x20: label = "link"; break;
+    case 0x21: label = "unlink"; break;
+    case 0x22: label = "group_id"; break;
+    case 0x82: label = "display_mode"; break;
+    case 3: label = "time_sync"; break;
+    default: label = "device_command"; break;
+    }
+    if (!i) {
+      if (radio_transmitting) reason = "transmitting";
+      else if (r->wake_sent) reason = "wake_ack";
+      else if (r->attempts) reason = "retry";
+#ifndef NO_CREDITS
+      else if (credit_10ms < 100 + (r->data[0] + 1) * 8 / 10 +
+          (r->data[3] == 0x10 ? MQTT_BULK_CREDIT_RESERVE : 0)) reason = "credits";
+#endif
+    }
+    device_id(id, address(r->data + 7));
+    snprintf(json + strlen(json), sizeof(json) - strlen(json),
+        "%s{\"address\":\"%s\",\"command\":\"%s\",\"sequence\":%u,\"age_seconds\":%u,\"attempts\":%u,\"wait_reason\":\"%s\"}",
+        i ? "," : "", id, label, r->sequence, (unsigned int)((uint32_t)(ticks - r->created) / 125), r->attempts, reason);
+  }
+  strcat(json, "],");
   /* Append transport diagnostics, then the original UTC field. */
   snprintf(json + strlen(json), sizeof(json) - strlen(json),
       "\"mqtt_connection_attempts\":%u,\"mqtt_disconnects\":%u,\"mqtt_authentication_failures\":%u,"

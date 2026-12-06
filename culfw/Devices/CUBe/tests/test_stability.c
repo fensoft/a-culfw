@@ -34,7 +34,11 @@ int main(void)
   for (cycle = 0; cycle < cycles; ++cycle) {
     /* A sleeping device and blocked broker must preserve dirty state. */
     enabled = 0; busy = 1; d->dirty = 1;
-    for (i = 0; i < RADIO_QUEUE; ++i) max_mqtt_message("max/ABCDEF/set","20");
+    for (i = 0; i < RADIO_QUEUE; ++i) {
+      max_mqtt_message("max/ABCDEF/set","20");
+      /* Sent packets may not be coalesced, even while the broker is blocked. */
+      radio[(radio_head+radio_count-1)%RADIO_QUEUE].attempts = 1;
+    }
     assert(radio_count == RADIO_QUEUE);
     max_mqtt_message("max/ABCDEF/set","21");
     assert(radio_count == RADIO_QUEUE && d->command_state == 6);

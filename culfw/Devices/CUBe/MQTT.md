@@ -611,6 +611,36 @@ Raw memory can contain private original configuration: keep any dumps local.
 The firmware does not infer a factory RF address from arbitrary bytes or from
 another Cube's traffic.
 
+### Clock and command diagnostics
+
+`max/bridge/time/set` accepts UTC Unix seconds (2020 through 2099), never local
+time. NTP remains active. Bridge info reports `clock_source` as `unset`, `mqtt`,
+`ntp` or `console`, and `clock_sync_age_seconds` as null until synchronized or
+the monotonic age of the latest accepted update. UTC conversion preserves the
+2036 NTP era rollover. Ages use the firmware's wrapping 125 Hz tick counter.
+
+Bridge info also includes `radio_queue_items`, bounded to eight entries. Each
+entry contains `address` (six uppercase hexadecimal digits), `command` (a fixed
+protocol label), `sequence`, `age_seconds`, `attempts`, and `wait_reason`:
+`queued`, `transmitting`, `wake_ack`, `retry` or `credits`. Attempts count data
+transmission attempts, not wake packets; retries include the ACK wait interval.
+The existing queue count/capacity and 30-second bridge snapshot are unchanged.
+Consecutive unsent setpoint/mode packets for the same destination can replace
+their existing slot, even at capacity. Sent, waking and in-flight packets and
+same-device ordering barriers are immutable; other jobs keep their positions.
+Bulk configuration/time synchronization reservations and expiry still apply.
+
+Device attributes preserve existing `pending`, `sent` and `acknowledged` states.
+Only a matching thermostat setpoint/mode reported after transmission changes the
+latest command to `confirmed`, with `command_confirmation: "radio_value"`.
+Otherwise confirmation is `"none"`; a bare RF ACK is not a value readback.
+ACKs carrying state must match the transmitted packet counter. Periodic state
+frames have no command sequence on the wire, so their matching values correlate
+to the latest sent command, not proof of causation. A newer command clears that
+correlation; old packets cannot confirm it. Configuration ACKs still mean
+`acknowledged`, not device-value confirmation. Updates mark device attributes
+dirty immediately; neither startup nor telemetry replays commands.
+
 ### Tests
 
 The [portable tests](tests/run.py) run both C modules with uIP and radio test
