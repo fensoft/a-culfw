@@ -30,6 +30,7 @@
 #include "ttydata.h"
 #include "cdc.h"
 #include "clock.h"
+#include "cube_resilience.h"
 #ifdef HAS_MQTT
 #include "max_mqtt.h"
 #include "max_mqtt_platform.h"
@@ -425,6 +426,9 @@ static const Pin emacRstPins[] = {BOARD_EMAC_RST_PINS};
 //------------------------------------------------------------------------------
 int main(void)
 {
+#ifdef CUBE_AUTO_RECOVERY
+  cube_resilience_early(AT91C_BASE_RSTC->RSTC_RSR);
+#endif
 
 
   // DBGU configuration
@@ -510,7 +514,9 @@ int main(void)
   uart_init(UART_BAUD_RATE);
   #endif
 
+#ifndef CUBE_AUTO_RECOVERY
   wdt_enable(WDTO_2S);
+#endif
 
 #ifdef HAS_FASTRF
   fastrf_on=0;
@@ -663,6 +669,9 @@ int main(void)
     }
 #endif
 
+#ifdef CUBE_AUTO_RECOVERY
+    cube_resilience_checkpoint();
+#endif
   }
 }
 

@@ -694,6 +694,9 @@ uip_process(u8_t flag)
   /* Check if we were invoked because of a poll request for a
      particular connection. */
   if(flag == UIP_POLL_REQUEST) {
+    /* A poll starts a new application send decision, just like TIMER/input.
+     * Never reuse a previous connection's unsent global payload length. */
+    uip_slen = 0;
     if((uip_connr->tcpstateflags & UIP_TS_MASK) == UIP_ESTABLISHED &&
        !uip_outstanding(uip_connr)) {
 	uip_flags = UIP_POLL;

@@ -18,12 +18,12 @@ def unique_object(pairs):
     return result
 
 with tempfile.TemporaryDirectory(prefix="cube-mqtt-") as folder:
-    for name, flags in (("clock", []), ("boot", []), ("moritz_rx", []), ("moritz_async", []), ("radio_led", []), ("cdc", []), ("identity", []), ("settings", []), ("transport", []), ("bridge", []), ("bridge", ["-DNO_CREDITS"]), ("transport", ["-DTEST_WITHOUT_HA"]), ("bridge", ["-DTEST_WITHOUT_HA"])):
-        binary = Path(folder) / (name + (".exe" if sys.platform == "win32" else ""))
+    for index, (name, flags) in enumerate((("uip_console", ["-I" + str(HERE / "uip_console_stubs")]), ("uip_poll", ["-I" + str(HERE / "uip_poll_stubs")]), ("tcp_validate", []), ("tcplink", []), ("cube_watchdog_feed", []), ("cube_watchdog_feed", ["-DTEST_NO_AUTO"]), ("cube_retained", []), ("cube_resilience", []), ("clock", []), ("boot", []), ("moritz_rx", []), ("moritz_async", []), ("radio_led", []), ("cdc", []), ("identity", []), ("settings", []), ("transport", []), ("bridge", []), ("bridge", ["-DNO_CREDITS"]), ("transport", ["-DTEST_WITHOUT_HA"]), ("bridge", ["-DTEST_WITHOUT_HA"]))):
+        binary = Path(folder) / (str(index) + "_" + name + (".exe" if sys.platform == "win32" else ""))
         version_flags = ['-DVERSION="v11-dev-42"', '-DBUILD_NUMBER="42"'] if name == "bridge" else []
-        subprocess.run(compiler + flags + version_flags + ["-std=c99", "-Wall", "-Wextra", "-Werror", "-g",
+        subprocess.run(compiler + flags + version_flags + (["-I" + str(HERE.parents[2] / "at91lib"), "-I" + str(HERE.parents[2])] if name in ("cube_resilience", "tcplink", "uip_console") else []) + ["-std=c99", "-Wall", "-Wextra", "-Werror", "-g",
                        "-I" + str(HERE / "stubs"), "-I" + str(HERE.parent),
-                       str(HERE / ("test_" + name + ".c")), "-o", str(binary)], check=True)
+                       str(HERE / ("test_" + name + ".c"))] + ([str(HERE.parents[2] / "clib/cul_tcp_validate.c")] if name in ("tcp_validate", "tcplink", "uip_console") else []) + ["-o", str(binary)], check=True)
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20)
         if result.returncode:
             print("\n".join(result.stdout.splitlines()[-3:]))

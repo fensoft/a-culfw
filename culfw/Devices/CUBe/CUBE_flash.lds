@@ -93,9 +93,16 @@ SECTIONS
         . = ALIGN(4);
         _ezero = .;
     } >sram
+    .watchdog_guard (DEFINED(CUBE_WATCHDOG_GUARD) ? 0x20f3a4 : ALIGN(4)) (NOLOAD) : {
+        KEEP(*(.watchdog_guard))
+    } >sram
     _bss_end = . ;
     
     _sstack = 0x210000;
 }
 end = .;
 
+
+ASSERT(!DEFINED(CUBE_WATCHDOG_GUARD) || _ezero <= 0x20f3a4, "Application overlaps watchdog boot guard")
+ASSERT(!DEFINED(CUBE_WATCHDOG_GUARD) || SIZEOF(.watchdog_guard) == 12, "Watchdog boot guard must be 12 bytes")
+ASSERT(_bss_end <= 0x20f400, "Application leaves less than 3 KiB for stack")

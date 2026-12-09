@@ -149,7 +149,9 @@ Minute_Task(void)
   if((uint8_t)ticks == last_tick)
     return;
   last_tick = (uint8_t)ticks;
+#if !defined(CUBE_AUTO_RECOVERY) || !CUBE_AUTO_RECOVERY || defined(CUBE_RECOVERY)
   wdt_reset();
+#endif
 
   // 125Hz
 #ifdef XLED

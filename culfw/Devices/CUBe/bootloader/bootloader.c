@@ -13,6 +13,8 @@
 #include <usb/device/massstorage/MSDLun.h>
 #include "hal_gpio.h"
 #include "led.h"
+#include "cube_watchdog.h"
+#include "cube_retained.h"
 #include "recovery_board.inc"
 #include "recovery_trial.inc"
 #include "recovery_handoff.inc"
@@ -26,12 +28,21 @@ void recovery_network_task(void);
 /* Called before C initialization: only constants and peripheral access here. */
 unsigned int checkbootloader(void) {
   unsigned char request = *(volatile unsigned char *)AT91C_ISRAM;
+#ifdef CUBE_AUTO_RECOVERY
+  uint8_t failures=cube_boot_guard_enter((volatile uint32_t *)CUBE_BOOT_GUARD_ADDRESS,
+                                         AT91C_BASE_RSTC->RSTC_RSR);
+#endif
   AT91C_BASE_PMC->PMC_PCER = 1u << AT91C_ID_PIOA;
   AT91C_BASE_PIOA->PIO_PER = BOOTLOADER_PIN;
   AT91C_BASE_PIOA->PIO_PPUER = BOOTLOADER_PIN;
-  return request == 0xaa || !(AT91C_BASE_PIOA->PIO_PDSR & BOOTLOADER_PIN);
+  return request == 0xaa || !(AT91C_BASE_PIOA->PIO_PDSR & BOOTLOADER_PIN)
+#ifdef CUBE_AUTO_RECOVERY
+         || failures>=3
+#endif
+         ;
 }
 static void jump_to_application(void) {
+  cube_recovery_watchdog_progress();
   recovery_handoff_prepare();
   ((void (*)(void))REC_APP_START)();
   while (1);
@@ -57,21 +68,37 @@ int main(void) {
   TRIAL_STAGE(2);
   recovery_board_init();
   TRIAL_STAGE(3);
+#if !defined(CUBE_AUTO_RECOVERY) || !CUBE_AUTO_RECOVERY
   AT91C_BASE_WDTC->WDTC_WDMR = AT91C_WDTC_WDDIS;
+#endif
+  cube_recovery_watchdog_progress();
   HAL_GPIO_Init(); configure_pit(); led_init();
   TRIAL_STAGE(4);
   FLASHD_Initialize(BOARD_MCK);
+  cube_recovery_watchdog_progress();
   FLASHD_Lock(AT91C_IFLASH,REC_APP_START,0,0);
+  cube_recovery_watchdog_progress();
   FLASHD_Unlock(REC_APP_START,AT91C_IFLASH+AT91C_IFLASH_SIZE,0,0);
+  cube_recovery_watchdog_progress();
   TRIAL_STAGE(5);
-  int storage_ok = flash_init() >= 0;
+  int storage_ok;
+#ifdef CUBE_AUTO_RECOVERY
+  /* A repeatedly hung flash initializer must not create an endless reset
+   * storm. Limited Recovery remains reachable; a cold reset retries hardware. */
+  storage_ok=(*(volatile uint32_t *)(CUBE_BOOT_GUARD_ADDRESS+4)>3)?0:(flash_init()>=0);
+#else
+  storage_ok=flash_init()>=0;
+#endif
+  cube_recovery_watchdog_progress();
   TRIAL_STAGE(6);
   rec_init();
+  cube_recovery_watchdog_progress();
   TRIAL_STAGE(7);
   if(rec_pending()) {
     if(!rec_install()) boot_request=1;
   }
   app_valid=rec_app_valid();
+  cube_recovery_watchdog_progress();
   TRIAL_STAGE(8);
 #ifdef CUBE_RECOVERY_TRIAL
   TRIAL_STATE[12] = app_valid;
@@ -84,6 +111,7 @@ int main(void) {
   MSDDriver_Initialize(&lun,1); USBD_Connect();
   TRIAL_STAGE(9);
   recovery_network_init(storage_ok);
+  cube_recovery_watchdog_progress();
   TRIAL_STAGE(10);
   while(1) {
     MSDDriver_StateMachine();
@@ -107,5 +135,6 @@ int main(void) {
       } else pending_since=0;
     }
     if((uint32_t)(timestamp-blink)>=125){blink=timestamp;LED_TOGGLE();}
+    cube_recovery_watchdog_progress();
   }
 }

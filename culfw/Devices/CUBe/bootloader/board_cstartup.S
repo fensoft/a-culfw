@@ -157,6 +157,12 @@ resetHandler:
 
 /* Perform low-level initialization of the chip using LowLevelInit() */
 1:
+#if defined(CUBE_AUTO_RECOVERY) && CUBE_AUTO_RECOVERY
+        /* No initialized C state is available. Leave write-once WDMR alone. */
+        ldr     r0, =0xfffffd40
+        ldr     r1, =0xa5000001
+        str     r1, [r0]
+#endif
         ldr     r4, =_sstack
         mov     sp, r4
 

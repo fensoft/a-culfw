@@ -47,6 +47,11 @@ void tcplink_appcall(void);
 void tcp_putchar(char data);
 void tcplink_close(char *unused);
 void tcplink_init(void);
+#ifdef HAS_MQTT
+void tcplink_task(void);
+uint8_t tcplink_uip_enter(void);
+void tcplink_uip_leave(uint8_t prior);
+#endif
 
 struct tcplink_state {
 #ifdef HAS_MQTT

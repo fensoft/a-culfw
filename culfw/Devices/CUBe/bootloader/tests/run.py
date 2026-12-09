@@ -9,6 +9,8 @@ BOOT = HERE.parent
 LIB = BOOT.parents[2] / "at91lib"
 compiler = sys.argv[1:] or ["cc"]
 cases = {
+    "watchdog": [],
+    "watchdog_progress": ["recovery.c", "recovery_crypto.c", "recovery_ecdsa.c"],
     "board": [],
     "handoff": [],
     "storage": [],
@@ -24,6 +26,8 @@ with tempfile.TemporaryDirectory(prefix="cube-recovery-") as folder:
     for name, sources in cases.items():
         output = Path(folder) / (name + (".exe" if sys.platform == "win32" else ""))
         flags = ["-std=c99", "-Wall", "-Wextra", "-Werror"]
+        if name == "watchdog_progress":
+            flags += ["-include", str(HERE / "watchdog_probe.h")]
         if name == "usb":
             flags += ["-DTRACE_LEVEL=0", "-Dbootloader_CUBE", "-Wno-unused-variable",
                       "-Wno-unused-parameter", "-I" + str(BOOT), "-I" + str(BOOT.parent),

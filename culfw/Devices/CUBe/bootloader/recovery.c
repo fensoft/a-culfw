@@ -1,5 +1,6 @@
 #include "recovery.h"
 #include "recovery_crypto.h"
+#include "../../../clib/cube_watchdog.h"
 #include <string.h>
 static rec_manifest incoming;
 static uint8_t bitmap[(REC_MAX_IMAGE/256+7)/8],owner;
@@ -33,6 +34,7 @@ static int claim_storage(void){
   if(!memcmp(data,"CUBESTG3",8)&&le32(data+8)==rec_crc32(0,data,8))return 1;
   for(uint32_t offset=0;offset<REC_STAGE_BYTES;offset+=256){
     if(!rec_store_read(offset,data,256)||!all_ff(data,256))return fail("staging region is not erased or owned");
+    cube_recovery_watchdog_progress();
   }
   return initialize_owner();
 }
@@ -42,8 +44,10 @@ static int repair_reservation(uint8_t source,const rec_manifest *m){
     ||m->target!=REC_APP_START||m->size||m->crc||m->reserved[0]!=1||m->reserved[1])return fail("invalid USB maintenance request");
   rec_sha_init(&s);rec_sha_update(&s,m,32);rec_sha_final(&s,digest);
   if(!rec_signature_verify(rec_public_key(),digest,m->signature))return fail("maintenance authentication failed");
-  for(uint32_t offset=REC_STAGE_IMAGE;offset<REC_STAGE_BYTES;offset+=256)
+  for(uint32_t offset=REC_STAGE_IMAGE;offset<REC_STAGE_BYTES;offset+=256){
     if(!rec_store_read(offset,data,256)||!all_ff(data,256))return fail("maintenance requires an erased image region");
+    cube_recovery_watchdog_progress();
+  }
   memset(data,255,256);
   if(!rec_store_write(256,data,256)||initialize_owner()<0)return fail("maintenance write failed");
   error="staging reservation repaired";return 1;
@@ -61,6 +65,7 @@ static int verify(const rec_manifest *m,int internal){
       if(le32(data+4)!=0xe59ff06c || entry<REC_APP_START || entry>=REC_APP_START+m->size || (entry&3))return 0;
     }
     rec_sha_update(&s,data,n);crc=rec_crc32(crc,data,n);
+    cube_recovery_watchdog_progress();
   }
   rec_sha_final(&s,digest);
   return crc==m->crc&&rec_signature_verify(rec_public_key(),digest,m->signature);
@@ -125,6 +130,7 @@ int rec_install(void){
   for(uint32_t offset=0;offset<m.size;offset+=256){
     memset(page,255,256);uint32_t n=m.size-offset;if(n>256)n=256;
     if(!rec_store_read(REC_STAGE_IMAGE+offset,page,n)||!rec_flash_write(REC_APP_START+offset,page,256))return 0;
+    cube_recovery_watchdog_progress();
   }
   if(!verify(&m,1))return 0;
   memset(page,255,256);memcpy(page,&m,sizeof(m));

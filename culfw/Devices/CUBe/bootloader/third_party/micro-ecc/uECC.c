@@ -3,6 +3,12 @@
 #include "uECC.h"
 #include "uECC_vli.h"
 
+/* Optional finite-work checkpoint for embedded watchdog owners. No IRQ feed
+ * and no dependency on board registers in the reusable crypto library. */
+#ifndef uECC_PROGRESS
+#define uECC_PROGRESS() ((void)0)
+#endif
+
 #ifndef uECC_RNG_MAX_TRIES
     #define uECC_RNG_MAX_TRIES 64
 #endif
@@ -5606,6 +5612,7 @@ uECC_VERIFY_FN_ATTR int EccPoint_verify_non_glv(uECC_word_t *rx,
 
     for (i = num_bits - 2; i >= 0; --i) {
         uECC_word_t index;
+        uECC_PROGRESS();
         if (!uECC_vli_isZero(z, num_words)) {
             curve_double_jacobian(rx, ry, z, curve);
         }

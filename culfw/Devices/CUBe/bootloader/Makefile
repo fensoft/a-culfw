@@ -67,8 +67,14 @@ CFLAGS += -DCUBE_RECOVERY_TRIAL
 ASFLAGS += -DCUBE_RECOVERY_TRIAL
 endif
 LDFLAGS = -g -nostartfiles -Wl,--gc-sections -T"$(OUTPUT)_flash.lds"  -Xlinker -Map=$(IMAGE).map
+AUTO_RECOVERY ?= 0
+ifeq ($(AUTO_RECOVERY),1)
+CFLAGS += -DCUBE_AUTO_RECOVERY=1
+ASFLAGS += -DCUBE_AUTO_RECOVERY=1
+LDFLAGS += -Wl,--defsym,CUBE_WATCHDOG_GUARD=1
+endif
 LIBS = -Wl,--start-group -lc -lm -lgcc -lnosys -Wl,--end-group
-THUMBFLAGS = -mthumb
+THUMBFLAGS = -mthumb -mthumb-interwork
 
 COMPILE = $(CC) $(CPUFLAGS) $(CFLAGS) $(OPTFLAGS) $(INC)
 

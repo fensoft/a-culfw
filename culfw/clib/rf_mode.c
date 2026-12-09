@@ -276,6 +276,8 @@ void rf_mode_task(void) {
         #endif
         case RF_mode_off:
           break;
+        default: /* Enum also contains protocols omitted by this build. */
+          break;
       }
     }
 #if defined(HAS_MULTI_CC) && (HAS_MULTI_CC > 1)

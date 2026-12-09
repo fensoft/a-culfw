@@ -89,9 +89,9 @@ SECTIONS
     } >sram
     _bss_end = . ;
     
-    _sstack = 0x210000;
+    _sstack = DEFINED(CUBE_WATCHDOG_GUARD) ? 0x20f3a4 : 0x210000;
 }
 end = .;
 ASSERT(LOADADDR(.relocate) + SIZEOF(.relocate) <= 0x110000, "Recovery bootloader exceeds 64 KiB")
-ASSERT(_ezero <= 0x20e000, "Recovery bootloader leaves less than 8 KiB for stack")
+ASSERT(_ezero + 0x2000 <= _sstack, "Recovery bootloader leaves less than 8 KiB for stack")
 

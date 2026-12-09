@@ -18,6 +18,7 @@
 #include "uip_arp.h"
 #ifdef HAS_MQTT
 #include "mqtt.h"
+#include "tcplink.h"
 #endif
 
 #ifdef ARM
@@ -222,6 +223,9 @@ Ethernet_Task(void) {
 #endif
 
      ethernet_process();
+#ifdef HAS_MQTT
+     tcplink_task(); /* Command handlers run only after uIP returns. */
+#endif
      
      if(timer_expired(&periodic_timer)) {
 
@@ -329,18 +333,26 @@ void
 tcp_appcall()
 {
 #ifdef HAS_MQTT
+  uint8_t engine_prior=tcplink_uip_enter();
   if(mqtt_owns_connection(uip_conn)) {
     mqtt_appcall();
+    tcplink_uip_leave(engine_prior);
     return;
   }
 #endif
   if(uip_conn->lport == tcplink_port)
     tcplink_appcall();
+#ifdef HAS_MQTT
+  tcplink_uip_leave(engine_prior);
+#endif
 }
 
 void
 udp_appcall()
 {
+#ifdef HAS_MQTT
+  uint8_t engine_prior=tcplink_uip_enter();
+#endif
   if(dhcp_state != PT_ENDED) {
     dhcp_state = handle_dhcp();
 
@@ -357,4 +369,7 @@ udp_appcall()
 
 #endif
   } 
+#ifdef HAS_MQTT
+  tcplink_uip_leave(engine_prior);
+#endif
 }

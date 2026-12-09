@@ -63,8 +63,14 @@ include ../modern-gcc.mk
 INC = -I. -I../.. -I../../at91lib -I../../at91lib/usb -I../../clib -I../../at91lib/avr -I../../avr-uip/uip -I../../avr-uip -I$(INCLUDEPATH)
 ASFLAGS = -g $(OPTFLAGS) -I. -I../../at91lib -D__ASSEMBLY__ -Dflash
 LDFLAGS = -g -nostartfiles -Wl,--gc-sections -T"$(LINK)_flash.lds"  -Xlinker -Map=$(OUTPUT).map
+AUTO_RECOVERY ?= 0
+ifeq ($(AUTO_RECOVERY),1)
+CFLAGS += -DCUBE_AUTO_RECOVERY=1
+ASFLAGS += -DCUBE_AUTO_RECOVERY=1
+LDFLAGS += -Wl,--defsym,CUBE_WATCHDOG_GUARD=1
+endif
 LIBS = -lc -lm
-THUMBFLAGS = -mthumb
+THUMBFLAGS = -mthumb -mthumb-interwork
 
 
 COMPILE = $(CC) $(CPUFLAGS) $(CFLAGS) $(OPTFLAGS) $(INC) 

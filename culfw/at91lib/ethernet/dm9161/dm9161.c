@@ -409,7 +409,9 @@ unsigned char DM9161_AutoNegotiate(Dm9161 *pDm)
     // Check AutoNegotiate complete
     while (1) {
 
-    	wdt_reset();
+#if !defined(CUBE_AUTO_RECOVERY) || !CUBE_AUTO_RECOVERY || defined(CUBE_RECOVERY)
+        wdt_reset();
+#endif
 
         rc  = EMAC_ReadPhy(phyAddress, DM9161_BMSR, &value, retryMax);
         if (rc == 0) {

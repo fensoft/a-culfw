@@ -19,6 +19,9 @@
 #include "multi_CC.h"
 #endif
 
+#ifdef HAS_MQTT
+#include "tcplink_safe.inc"
+#else
 #define STATE_CLOSED 0
 #define STATE_OPEN   1
 #define STATE_CLOSE  2
@@ -260,3 +263,5 @@ tcplink_appcall(void)
 #endif
 }
 /*---------------------------------------------------------------------------*/
+
+#endif /* HAS_MQTT safe console / legacy transport */
