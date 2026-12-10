@@ -20,7 +20,7 @@ int main(void)
     "R00", "R0123", "W0012", "W01020304", "Wid1", "Wia192.0.2.7",
     "Win255.255.255.0", "Wig192.0.2.1", "WiN198.51.100.1", "Wip2323",
     "WioFF", "Wim008041ABCDEF", "C35", "C99", "Cw0D21", "X", "X00", "X21",
-    "l02", "x09", "x", "qd", "ql", "qx", "qg", "qs", "qh0F07",
+    "l02", "x09", "x", "qd", "ql", "qx", "qg", "qs", "qr", "qh0F07",
     "qe0", "qe7", "qj0", "qj7", "qf000000", "qs000100",
     "qm", "qmshow", "qmsave", "qmip192.0.2.2", "qmport1883", "qmport65535",
     "qmuser", "qmpass", "qmuserdemo user", "qmpassA: b/@!<>[];=", "qmuserAccept:",

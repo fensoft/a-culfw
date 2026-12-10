@@ -89,7 +89,7 @@ SECTIONS
     } >sram
     _bss_end = . ;
     
-    _sstack = DEFINED(CUBE_WATCHDOG_GUARD) ? 0x20f3a4 : 0x210000;
+    _sstack = (DEFINED(CUBE_RETENTION) || DEFINED(CUBE_WATCHDOG_GUARD)) ? 0x20f3a4 : 0x210000;
 }
 end = .;
 ASSERT(LOADADDR(.relocate) + SIZEOF(.relocate) <= 0x110000, "Recovery bootloader exceeds 64 KiB")

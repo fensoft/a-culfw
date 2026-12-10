@@ -25,6 +25,9 @@ static MSDLun lun;
 static unsigned char msd_buffer[512];
 void recovery_network_init(int storage_ok);
 void recovery_network_task(void);
+#if defined(CUBE_AUTO_RECOVERY) && defined(CUBE_INCIDENT_JOURNAL)
+int cube_recovery_boot_prepare(uint32_t reset);
+#endif
 /* Called before C initialization: only constants and peripheral access here. */
 unsigned int checkbootloader(void) {
   unsigned char request = *(volatile unsigned char *)AT91C_ISRAM;
@@ -90,6 +93,9 @@ int main(void) {
   storage_ok=flash_init()>=0;
 #endif
   cube_recovery_watchdog_progress();
+#if defined(CUBE_AUTO_RECOVERY) && defined(CUBE_INCIDENT_JOURNAL)
+  if(!storage_ok || cube_recovery_boot_prepare(AT91C_BASE_RSTC->RSTC_RSR)) boot_request=1;
+#endif
   TRIAL_STAGE(6);
   rec_init();
   cube_recovery_watchdog_progress();

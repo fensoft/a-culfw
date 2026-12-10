@@ -32,6 +32,9 @@
 //------------------------------------------------------------------------------
 
 #include "board.h"
+#ifdef CUBE_RADIO_DIAGNOSTICS
+#include "cube_diag.h"
+#endif
 
 //------------------------------------------------------------------------------
 //         Definitions
@@ -61,13 +64,25 @@
 resetVector:
         ldr     pc, =resetHandler       /* Reset */
 undefVector:
+#ifdef CUBE_RADIO_DIAGNOSTICS
+        b       cube_diag_undef
+#else
         b       undefVector             /* Undefined instruction */
+#endif
 swiVector:
         b       swiVector               /* Software interrupt */
 prefetchAbortVector:
+#ifdef CUBE_RADIO_DIAGNOSTICS
+        b       cube_diag_prefetch
+#else
         b       prefetchAbortVector     /* Prefetch abort */
+#endif
 dataAbortVector:
+#ifdef CUBE_RADIO_DIAGNOSTICS
+        b       cube_diag_data
+#else
         b       dataAbortVector         /* Data abort */
+#endif
 reservedVector:
         b       reservedVector          /* Reserved for future use */
 irqVector:
@@ -128,7 +143,15 @@ resetHandler:
         ldr     r0, =resetVector
 
 /* Set pc to actual code location (i.e. not in remap zone) */
+#ifdef CUBE_RADIO_DIAGNOSTICS
+        /* Recovery authenticates this fixed ARM startup ABI: LDR at +4,
+         * entry literal at +0x78. Keep instrumentation outside that header. */
+        .word   0xe59ff06c
+        .space  112
+        .word   1f
+#else
 	    ldr     pc, =1f
+#endif
 
 /* Perform low-level initialization of the chip using LowLevelInit() */
 1:
@@ -158,6 +181,16 @@ resetHandler:
         strcc   r2, [r0], #4
         bcc     1b
 
+#ifdef CUBE_RADIO_DIAGNOSTICS
+        /* No active C frames. Exclude NOLOAD record, paint both stack regions. */
+        ldr     r0, =_bss_end
+        ldr     r1, =_sstack
+        ldr     r2, =CUBE_DIAG_PATTERN
+2:      cmp     r0, r1
+        strcc   r2, [r0], #4
+        bcc     2b
+#endif
+
 /* Setup stacks
  **************/
 /* IRQ mode */
@@ -178,4 +211,8 @@ resetHandler:
 /* Loop indefinitely when program is finished */
 1:
         b       1b
+
+#ifdef CUBE_RADIO_DIAGNOSTICS
+#include "cube_diag_fault.inc"
+#endif
 

@@ -6,6 +6,15 @@
 #include "../../../clib/cul_input.h"
 static uint8_t storage[2][MQTT_SETTINGS_BYTES];
 static int writes, fail_write, reconnects, delegated;
+#ifdef CUBE_RADIO_DIAGNOSTICS
+static int diagnostic_calls;
+void moritz_radio_diagnostics(void) { ++diagnostic_calls; }
+void cube_diag_loop_snapshot(void) { ++diagnostic_calls; }
+void cube_diag_crash_snapshot(void) { ++diagnostic_calls; }
+void cube_diag_event_snapshot(uint8_t index) { assert(index<8); ++diagnostic_calls; }
+void cube_diag_frozen_snapshot(uint8_t index) { assert(index<8); ++diagnostic_calls; }
+void cube_diag_latch_snapshot(void) { ++diagnostic_calls; }
+#endif
 static char output[512];
 uint8_t mqtt_settings_read(uint8_t b,uint8_t *data,uint16_t size)
 { assert(b<2 && size==MQTT_SETTINGS_BYTES); memcpy(data,storage[b],size); return 1; }
@@ -49,6 +58,17 @@ int main(void)
   command("qmip0.0.0.0");command("qmsave");assert(!active.broker[0]);
   command("qf007EE0");assert(delegated==1);
   command("qmunknown");assert(strstr(output,"MQTT commands:"));
+#ifdef CUBE_RADIO_DIAGNOSTICS
+  { int old_writes=writes, old_reconnects=reconnects;
+    command("qd");assert(diagnostic_calls==1 && delegated==1);
+    command("qdgarbage");assert(diagnostic_calls==1 && delegated==2);
+    assert(writes==old_writes && reconnects==old_reconnects);
+    command("ql");command("qx");command("qe0");command("qe7");assert(diagnostic_calls==5);
+    command("qe8");command("qe00");command("qxgarbage");assert(diagnostic_calls==5 && delegated==5);
+    command("qg");command("qj0");command("qj7");assert(diagnostic_calls==8);
+    command("qj8");command("qj00");command("qggarbage");assert(diagnostic_calls==8 && delegated==8);
+  }
+#endif
   /* Interleaved clients keep fragmented credentials and other commands separate. */
   for(i=0;i<8;++i) assert(!cul_input_feed(&a,(uint8_t)"qmpassse"[i]));
   for(i=0;i<14;++i) assert(!cul_input_feed(&b,(uint8_t)"qmip10.68.69.5"[i]));

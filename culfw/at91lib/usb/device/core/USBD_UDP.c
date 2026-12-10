@@ -1,3 +1,4 @@
+#include "cube_diag.h"
 /* ----------------------------------------------------------------------------
  *         ATMEL Microcontroller Software Support 
  * ----------------------------------------------------------------------------
@@ -626,6 +627,9 @@ static void UDP_EndpointHandler(unsigned char bEndpoint)
 //------------------------------------------------------------------------------
 void USBD_InterruptHandler(void)
 {
+#ifdef CUBE_RADIO_DIAGNOSTICS
+    CUBE_USB_IRQ();
+#endif
     unsigned int status;
     int eptnum = 0;
     

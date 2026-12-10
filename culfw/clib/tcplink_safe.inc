@@ -51,7 +51,7 @@ static void tcp_release(uint8_t slot,uint8_t preserve_rx) {
   tcp_set_recipients((uint16_t)(tcp_recipients()&~(1u<<slot)));
   s->offset=s->offsetlast=0;s->state=STATE_CLOSED;
   if(preserve_rx && (s->input.length || (s->input.dropping&RX_ERROR)))s->input.dropping|=RX_EOF;
-  else { s->input.length=s->input.dropping=0; }
+  else { s->input.length=s->input.dropping=0;CUBE_TCP_CLOSE(slot); }
   if(!con_counter)display_channel&=(uint8_t)~DISPLAY_TCP;
 }
 static void tcp_drop(uint8_t slot) {
@@ -158,11 +158,11 @@ static void tcp_finish_eof(uint8_t slot) {
   struct tcplink_state *s=&uip_conns[slot].appstate;uint8_t i;
   if(!(s->input.dropping&RX_EOF))return;
   for(i=0;i<s->input.length;++i)if(s->input.line[i]=='\n')return;
-  s->input.length=s->input.dropping=0;
+  s->input.length=s->input.dropping=0;CUBE_TCP_CLOSE(slot);
 }
 static void tcp_dispatch(uint8_t slot,uint8_t length,uint8_t error,uint8_t keepalive) {
   struct tcplink_state *s=&uip_conns[slot].appstate;
-  char command[128];uint8_t previous=display_channel;
+  char command[128];uint8_t previous=display_channel;uint32_t token;
   struct uip_conn *saved=uip_conn;void (*flush)(void)=output_flush_func;
   if(keepalive) { command[0]='V';command[1]=0;s->input.dropping&=(uint8_t)~RX_KEEP; }
   else if(error) { command[0]='?';command[1]=0;s->input.dropping&=(uint8_t)~RX_ERROR; }
@@ -180,9 +180,11 @@ static void tcp_dispatch(uint8_t slot,uint8_t length,uint8_t error,uint8_t keepa
 #ifdef HAS_MULTI_CC
   CC1101.instance=0;
 #endif
+  token=CUBE_TCP_COMMAND(slot,error?"?":command);
   if(error)DS_P(PSTR("? Invalid or busy command\r\n"));
   else if(keepalive)version(command);
   else if(!callfn(command))DS_P(PSTR("? Unknown command\r\n"));
+  CUBE_COMMAND_LEAVE(token);
   if(error && s->state==STATE_OPEN && (tcp_recipients()&(1u<<slot)))s->input.dropping|=RX_CLOSE;
   output_flush_func=flush;uip_conn=saved;
   display_channel=(previous&(uint8_t)~DISPLAY_TCP)|(con_counter?DISPLAY_TCP:0);
@@ -211,10 +213,10 @@ void tcplink_appcall(void) {
   struct tcplink_state *s=&uip_conn->appstate;uint8_t slot=(uint8_t)(uip_conn-uip_conns);
   uint32_t in_uip=tcp_control&TCP_IN_UIP;tcp_control|=TCP_IN_UIP;
   if(uip_connected()) {
-    if(s->state!=STATE_CLOSED)tcp_release(slot,0);
+    if(s->state!=STATE_CLOSED)tcp_release(slot,0);else CUBE_TCP_CLOSE(slot);
     memset(&s->input,0,sizeof(s->input));s->offset=s->offsetlast=0;s->state=STATE_OPEN;
     if(!con_counter)display_channel|=DISPLAY_TCP;
-    ++tcp_control;
+    ++tcp_control;CUBE_TCP_OPEN(slot);
     if(!(tcp_control&(TCP_DISPATCH|TCP_FLUSHING)))tcp_set_recipients(tcp_open_mask());
 #ifdef HAS_ETHERNET_KEEPALIVE
     timer_set(&s->tmr_keepalive,CLOCK_SECOND*ETHERNET_KEEPALIVE_TIME);

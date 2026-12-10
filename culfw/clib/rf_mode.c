@@ -1,4 +1,5 @@
 #include "board.h"
+#include "cube_diag.h"
 
 #include <stdint.h>
 
@@ -84,18 +85,47 @@ uint8_t is_RF_mode(RF_mode_t mode) {
   return CC1101.RF_mode[CC1101.instance] == mode;
 }
 
+#ifdef CUBE_RADIO_DIAGNOSTICS
+static void set_RF_mode_origin(RF_mode_t mode, uint8_t origin, uint32_t pc);
+static void save_RF_mode_origin(uint8_t origin, uint32_t pc)
+{
+  cube_diag_mode_event(9,CC1101.RF_mode[CC1101.instance],
+      CC1101.RF_mode_save[CC1101.instance],CC1101.RF_mode[CC1101.instance],origin,pc);
+  CC1101.RF_mode_save[CC1101.instance] = CC1101.RF_mode[CC1101.instance];
+}
+#endif
 void change_RF_mode(RF_mode_t mode) {
+#ifdef CUBE_RADIO_DIAGNOSTICS
+  uint32_t pc=CUBE_DIAG_CALLSITE();
+  save_RF_mode_origin(CUBE_RF_CHANGE,pc);
+  if(mode != CC1101.RF_mode[CC1101.instance]) set_RF_mode_origin(mode,CUBE_RF_CHANGE,pc);
+#else
   save_RF_mode();
   if(mode != CC1101.RF_mode[CC1101.instance]) {
     set_RF_mode(mode);
   }
+#endif
 }
 
 void save_RF_mode(void) {
+#ifdef CUBE_RADIO_DIAGNOSTICS
+  save_RF_mode_origin(CUBE_RF_SAVE,CUBE_DIAG_CALLSITE());
+#else
   CC1101.RF_mode_save[CC1101.instance] = CC1101.RF_mode[CC1101.instance];
+#endif
 }
 
+#ifdef CUBE_RADIO_DIAGNOSTICS
 void set_RF_mode(RF_mode_t mode) {
+  set_RF_mode_origin(mode,CUBE_RF_SET,CUBE_DIAG_CALLSITE());
+}
+static void set_RF_mode_origin(RF_mode_t mode, uint8_t origin, uint32_t pc) {
+  uint8_t previous=CC1101.RF_mode[CC1101.instance];
+  cube_diag_mode_event(1,previous,CC1101.RF_mode_save[CC1101.instance],mode,origin,pc);
+#else
+void set_RF_mode(RF_mode_t mode) {
+  CUBE_EVENT(1, CC1101.RF_mode[CC1101.instance], mode);
+#endif
 #ifdef HAS_MQTT
   if (mode != RF_mode_moritz) moritz_async_abort();
 #endif
@@ -198,6 +228,11 @@ void set_RF_mode(RF_mode_t mode) {
   }
 
   CC1101.RF_mode[CC1101.instance] = mode;
+#ifdef CUBE_RADIO_DIAGNOSTICS
+  cube_diag_mode_event(2,previous,CC1101.RF_mode_save[CC1101.instance],mode,origin,pc);
+#else
+  CUBE_EVENT(2, CC1101.instance, mode);
+#endif
 #ifdef ARM
   TRACE_INFO_WP("%d:Set RF mode to %d\r\n",CC1101.instance,CC1101.RF_mode[CC1101.instance]);
 #endif
@@ -210,7 +245,11 @@ RF_mode_t get_RF_mode(void) {
 
 uint8_t restore_RF_mode(void) {
   if(CC1101.RF_mode_save[CC1101.instance] != CC1101.RF_mode[CC1101.instance]) {
+#ifdef CUBE_RADIO_DIAGNOSTICS
+    set_RF_mode_origin(CC1101.RF_mode_save[CC1101.instance],CUBE_RF_RESTORE,CUBE_DIAG_CALLSITE());
+#else
     set_RF_mode(CC1101.RF_mode_save[CC1101.instance]);
+#endif
     return 1;
   }
   return 0;

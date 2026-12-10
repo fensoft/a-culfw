@@ -5,6 +5,7 @@
 #include "display.h"
 #include "ringbuffer.h"
 #include "ttydata.h"
+#include "cube_diag.h"
 #ifdef USE_HAL
 #include "hal_usart.h"
 #include "cdc.h"
@@ -30,6 +31,7 @@ void UART_Tx_Callback(void) {
 
 void UART_Rx_Callback(uint8_t data) {
   if(!USB_IsConnected) {
+    CUBE_TTY_NOTE(CUBE_SRC_UART);
     rb_put(&TTY_Rx_Buffer, data);
   }
 }
@@ -60,8 +62,10 @@ ISR(USART_RX_vect)
      uint8_t data = UDR0;
      uint8_t usr  = UCSR0A;
      
-     if ((usr & (_BV(FE0)|_BV(DOR0))) == 0)
+    if ((usr & (_BV(FE0)|_BV(DOR0))) == 0) {
+	  CUBE_TTY_NOTE(CUBE_SRC_UART);
 	  rb_put(&TTY_Rx_Buffer, data);
+    }
      
 }
 #endif

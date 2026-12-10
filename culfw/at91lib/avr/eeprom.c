@@ -729,6 +729,64 @@ void dump_flash(void) {
 
 }
 
+#ifdef CUBE_INCIDENT_JOURNAL
+#include "cube_incident.h"
+#ifndef REC_STAGE_FIRST_PAGE
+#define REC_STAGE_FIRST_PAGE 0xffffffffu
+#endif
+/* This is deliberately separate from EEPROM/settings and Recovery staging.
+ * No auto-selected public reservation; incompatible/unknown geometry fails
+ * closed. IRQ completion is required: call only from normal main context. */
+static int incident_address(uint16_t offset,uint8_t length,uint32_t *address){
+#ifdef USE_DATAFLASH
+  return at45.pDesc && cube_incident_address(AT45_PageSize(&at45),
+      AT45_PageNumber(&at45),CUBE_INCIDENT_FIRST_PAGE,REC_STAGE_FIRST_PAGE,
+      offset,length,address);
+#else
+  (void)offset;(void)length;(void)address;return 0;
+#endif
+}
+int cube_incident_read(uint16_t offset,void *data,uint8_t length){
+  uint32_t address;
+  if(!incident_address(offset,length,&address))return 0;
+#ifdef USE_DATAFLASH
+  AT45_Read(&at45,data,length,address);return 1;
+#else
+  (void)data;return 0;
+#endif
+}
+int cube_incident_write(uint16_t offset,const void *data,uint8_t length){
+  uint32_t address;
+  if(!incident_address(offset,length,&address))return 0;
+#ifdef USE_DATAFLASH
+  /* PDC RX aliases TX: never give it the caller's immutable evidence. */
+  uint8_t transfer[32];memcpy(transfer,data,length);
+  AT45_Write(&at45,transfer,length,address);
+  AT45_Read(&at45,transfer,length,address);
+  return !memcmp(transfer,data,length);
+#else
+  (void)data;return 0;
+#endif
+}
+int cube_incident_erased(void){
+#ifdef USE_DATAFLASH
+  uint8_t b[32],page,i;uint32_t base,off,size;
+  if(!incident_address(0,1,&base))return 0;
+  size=AT45_PageSize(&at45);
+  /* Include physical spare bytes; unknown data in any byte forbids claim. */
+  for(page=0;page<17;++page){
+    for(off=0;off<size;off+=sizeof(b)){
+      uint8_t n=size-off>sizeof(b)?sizeof(b):(uint8_t)(size-off);
+      AT45_Read(&at45,b,n,base+(uint32_t)page*size+off);
+      for(i=0;i<n;++i)if(b[i]!=255)return 0;
+    }
+  }return 1;
+#else
+  return 0;
+#endif
+}
+#endif
+
 #ifdef CUBE_RECOVERY
 /* Map the last 769 physical pages into 256-byte logical sectors. This keeps
  * AT45 spare bytes and the first configuration/identity pages untouched. */

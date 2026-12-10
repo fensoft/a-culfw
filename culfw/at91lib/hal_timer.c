@@ -1,3 +1,4 @@
+#include "cube_diag.h"
 /**
   ******************************************************************************
   * File Name          : hal_timer.c
@@ -82,6 +83,7 @@ __attribute__((weak)) void rf_receive_TimerElapsedCallback(void)
 }
 
 void ISR_Timer0() {
+  CUBE_TIMER_IRQ();
   // Clear status bit to acknowledge interrupt
   AT91C_BASE_TC0->TC_SR;
   clock_TimerElapsedCallback();

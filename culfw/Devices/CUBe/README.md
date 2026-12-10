@@ -74,4 +74,8 @@ shows the pending configuration without revealing credentials.
 See [MQTT.md](MQTT.md) for more options.
 
 Single-radio MQTT builds use the bounded two-stage [MAX RX pipeline](RX_PIPELINE.md),
-including packet-length validation, priority ACK handling and explicit packet rejection.
+including packet-length validation, priority ACK handling and optional diagnostics.
+
+Investigation instrumentation is disabled by default. Use `DIAGNOSTICS=1` only
+for an explicitly chosen debug build; see [RADIO_DIAGNOSTICS.md](RADIO_DIAGNOSTICS.md).
+The functional watchdog/recovery option remains independent.

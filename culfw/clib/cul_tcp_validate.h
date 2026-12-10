@@ -113,7 +113,7 @@ static inline int cul_tcp_command_valid_inline(const char *line)
     }
     return cul_tcp_hex(s+1,n-1,4,510);
   case 'q':
-    if (n == 2 && strchr("dlxgs",s[1])) return 1;
+      if (n == 2 && strchr("dlxgsr",s[1])) return 1;
     if (n == 3 && (s[1] == 'e' || s[1] == 'j') && s[2] >= '0' && s[2] <= '7') return 1;
     if (n == 6 && s[1] == 'h') return cul_tcp_hex(s+2,n-2,4,4);
     if (n == 8 && (s[1] == 'f' || s[1] == 's')) return cul_tcp_hex(s+2,n-2,6,6);

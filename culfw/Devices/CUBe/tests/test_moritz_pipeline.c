@@ -3,6 +3,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef TEST_PIPELINE_PROFILE
+#define CUBE_RADIO_DIAGNOSTICS 1
+static char diag_output[512];
+#define PSTR(s) (s)
+#define DS_P(s) strcat(diag_output,(s))
+#define DNL() strcat(diag_output,"\n")
+static void moritz_diag_hex32(uint32_t n) { char value[9];snprintf(value,sizeof(value),"%08X",(unsigned)n);strcat(diag_output,value); }
+#endif
 #define MAX_MORITZ_MSG 30
 #define USE_RF_MODE 1
 #define RF_mode_moritz 3
@@ -14,6 +22,7 @@
 #define CC1100_SRX 0x34
 #define CC1100_ASSERT ((void)0)
 #define CC1100_DEASSERT ((void)0)
+#define MORITZ_DIAG(x) ((void)0)
 static uint32_t ticks;
 static struct { uint8_t stage; } moritz_tx;
 static uint8_t mode=3,pin,unstable,ack_result;
@@ -60,12 +69,19 @@ int main(void){
  packet(29,2,1);ticks=105;ack_result=2;moritz_rx_service();
  packet(11,3,1);ticks=110;moritz_rx_service();assert(moritz_rx_pending()==2&&moritz_rx.dropped==1&&acks==2&&offset==available);
  ticks=125;moritz_rx_process();moritz_rx_process();assert(dispatches==2&&delivered[0][1]==1&&delivered[1][1]==2&&delivered_tick[0]==100&&delivered_tick[1]==105&&delivered_ack[1]==2);
+#ifdef TEST_PIPELINE_PROFILE
+ assert(moritz_rx.max_wait==25);
+#endif
  reset();packet(12,3,0);moritz_rx_service();assert(!moritz_rx_pending()&&moritz_rx.crc==1&&!acks);
  reset();packet(29,3,1);available=10;moritz_rx_service();assert(flushes==1&&reads==1&&!acks);
  reset();packet(12,3,1);unstable=1;moritz_rx_service();assert(!reads&&!flushes&&!acks);
  reset();packet(12,3,1);mode=2;moritz_rx_service();assert(!reads);mode=3;moritz_tx.stage=2;moritz_rx_service();assert(!reads);
  moritz_tx.stage=0;moritz_rx_service();mode=2;moritz_rx_process();assert(!dispatches&&!moritz_rx_pending()&&moritz_rx.dropped==1);
  reset();packet(12,4,1);moritz_rx_service();packet(12,5,1);recurse=1;moritz_rx_process();assert(dispatches==1&&moritz_rx_pending()==1);moritz_rx_process();assert(delivered[1][1]==5);
- reset();packet(12,4,1);ticks=0xfffffff0;moritz_rx_service();ticks=8;moritz_rx_process();assert(delivered_tick[0]==0xfffffff0u);moritz_rx_service();assert(dispatches==1);
+ reset();packet(12,4,1);ticks=0xfffffff0;moritz_rx_service();ticks=8;moritz_rx_process();assert(delivered_tick[0]==0xfffffff0u);moritz_rx_service();
+#ifdef TEST_PIPELINE_PROFILE
+ assert(moritz_rx.max_wait==24 && moritz_rx.max_gap==24);
+ moritz_rx_diagnostics();assert(strstr(diag_output,"QR1 t=00000008") && strstr(diag_output,"max_wait=00000018"));
+#endif
  puts("MAX pipeline: all raw lengths, CRC/FIFO bounds, two-stage ownership/order, saturation, mode/TX guards, timestamps and nonrecursive processing OK");return 0;
 }

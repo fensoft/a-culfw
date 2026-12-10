@@ -473,6 +473,15 @@ version(char *in)
 #ifdef CUBE_RECOVERY_LAYOUT
   DS_P(PSTR(" (Recovery: 4)"));
 #endif
+#ifdef CUBE_RADIO_DIAGNOSTICS
+  DS_P(PSTR(" (Diagnostics: 4)"));
+#if defined(CUBE_AUTO_RECOVERY) && defined(CUBE_INCIDENT_JOURNAL)
+  DS_P(PSTR(" (Incident journal: 1)"));
+#endif
+#ifdef CUBE_RX_PIPELINE
+  DS_P(PSTR(" (RX pipeline: 1)"));
+#endif
+#endif
   DNL();
 }
 

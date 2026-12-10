@@ -30,6 +30,7 @@
 #include "ttydata.h"
 #include "cdc.h"
 #include "clock.h"
+#include "cube_diag.h"
 #include "cube_resilience.h"
 #ifdef HAS_MQTT
 #include "max_mqtt.h"
@@ -101,7 +102,7 @@
 //         Local definitions
 //------------------------------------------------------------------------------
 
-/// PIT period value in µseconds.
+/// PIT period value in Âµseconds.
 #define PIT_PERIOD          1000
 
 /// Size in bytes of the buffer used for reading data from the USB
@@ -171,6 +172,7 @@ static void UsbDataReceived(unsigned int unused,
 {
   // Check that data has been received successfully
   if (status == USBD_STATUS_SUCCESS) {
+    if (received) CUBE_TTY_NOTE(CUBE_SRC_USB);
 
     for(unsigned int i=0;i<received;i++) {
       rb_put(&TTY_Rx_Buffer, usbBuffer[i]);
@@ -429,6 +431,12 @@ int main(void)
 #ifdef CUBE_AUTO_RECOVERY
   cube_resilience_early(AT91C_BASE_RSTC->RSTC_RSR);
 #endif
+#ifdef CUBE_RADIO_DIAGNOSTICS
+  cube_diag_board_init(AT91C_BASE_RSTC->RSTC_RSR);
+#endif
+#ifdef CUBE_AUTO_RECOVERY
+  cube_resilience_begin();
+#endif
 
 
   // DBGU configuration
@@ -540,6 +548,7 @@ int main(void)
 
   // Main loop
   while (1) {
+    CUBE_PHASE(1);
 #ifdef CUBE_RX_PIPELINE
     moritz_rx_service();moritz_rx_process();
 #endif
@@ -548,14 +557,18 @@ int main(void)
     CDC_Task();
 #endif
     #ifdef HAS_UART
+    CUBE_PHASE(2);
     if(!USB_IsConnected)
       uart_task();
     #endif
+    CUBE_PHASE(3);
     Minute_Task();
 #ifdef HAS_MQTT
+    CUBE_PHASE(4);
     moritz_async_task();
 #endif
 
+    CUBE_PHASE(5);
 #ifdef USE_RF_MODE
     rf_mode_task();
 #else
@@ -586,6 +599,14 @@ int main(void)
     #endif
 #endif
 
+#if defined(CUBE_RADIO_DIAGNOSTICS) && defined(HAS_MQTT) && defined(HAS_MORITZ)
+#ifdef USE_RF_MODE
+    CUBE_MODE_POLL(get_RF_mode(),moritz_async_busy());
+#else
+    CUBE_MODE_POLL(moritz_on ? 3 : 0,moritz_async_busy());
+#endif
+#endif
+    CUBE_PHASE(6);
     #ifdef HAS_RF_ROUTER
       rf_router_task();
     #endif
@@ -593,16 +614,19 @@ int main(void)
       kopp_fc_task();
     #endif
     #ifdef HAS_ETHERNET
+      CUBE_PHASE(7);
       Ethernet_Task();
 #ifdef CUBE_RX_PIPELINE
       moritz_rx_service();moritz_rx_process();
 #endif
     #endif
     #ifdef HAS_MQTT
+      CUBE_PHASE(8);
       max_mqtt_task();
     #endif
 
 #ifdef DBGU_UNIT_IN
+    CUBE_PHASE(9);
     if(DBGU_IsRxReady()){
       unsigned char volatile * const ram = (unsigned char *) AT91C_ISRAM;
       unsigned char x;
@@ -653,6 +677,7 @@ int main(void)
 #endif
 
 #ifdef HAS_USB
+    CUBE_PHASE(10);
     if (USBD_GetState() == USBD_STATE_CONFIGURED) {
       if( USBState == STATE_IDLE ) {
         CDCDSerialDriver_Read(usbBuffer,
@@ -674,7 +699,7 @@ int main(void)
       USBState = STATE_IDLE;
     }
 #endif
-
+    CUBE_PHASE(11);
 #ifdef CUBE_AUTO_RECOVERY
     cube_resilience_checkpoint();
 #endif

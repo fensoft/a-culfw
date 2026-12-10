@@ -62,7 +62,7 @@ SECTIONS
        where their LMA collided with .relocate's AT (_efixed).
        .ARM.exidx must be an output section of its own: it is SHF_LINK_ORDER,
        and ld refuses to mix ordered and unordered input sections in one output
-       section. _efixed therefore moves to the end of it — it is the LMA
+       section. _efixed therefore moves to the end of it â€” it is the LMA
        .relocate is copied from, so it has to sit behind everything in flash. */
     .ARM.extab : {
         *(.ARM.extab* .gnu.linkonce.armextab.*)
@@ -96,13 +96,29 @@ SECTIONS
     .watchdog_guard (DEFINED(CUBE_WATCHDOG_GUARD) ? 0x20f3a4 : ALIGN(4)) (NOLOAD) : {
         KEEP(*(.watchdog_guard))
     } >sram
-    _bss_end = . ;
+    /* Optional fault record is not cleared by the application startup. */
+    .diag_guard (DEFINED(CUBE_RETENTION) ? 0x20f3a4 : ALIGN(4)) (NOLOAD) : {
+        KEEP(*(.diag_guard))
+    } >sram
+    .diag_noinit ((DEFINED(CUBE_RETENTION) || DEFINED(CUBE_DIAGNOSTICS)) ? 0x20f3b0 : ALIGN(4)) (NOLOAD) : {
+        . = ALIGN(4);
+        KEEP(*(.diag_crash))
+        . = ALIGN(4);
+    } >sram
+    _bss_end = DEFINED(CUBE_WATCHDOG_GUARD) ? MAX(., 0x20f400) : . ;
     
     _sstack = 0x210000;
 }
 end = .;
 
 
+ASSERT(SIZEOF(.diag_noinit) == 0 || _bss_end <= 0x20f400, "Diagnostic application leaves less than 3 KiB for stack")
+
+ASSERT(!DEFINED(CUBE_RETENTION) || _ezero <= 0x20f3a4, "Application overlaps retained incident record")
+ASSERT(!DEFINED(CUBE_RETENTION) || SIZEOF(.diag_noinit) == 80, "Retained incident ABI must be 80 bytes")
+ASSERT(!DEFINED(CUBE_RETENTION) || SIZEOF(.diag_guard) == 12, "Retained boot guard ABI must be 12 bytes")
+
 ASSERT(!DEFINED(CUBE_WATCHDOG_GUARD) || _ezero <= 0x20f3a4, "Application overlaps watchdog boot guard")
-ASSERT(!DEFINED(CUBE_WATCHDOG_GUARD) || SIZEOF(.watchdog_guard) == 12, "Watchdog boot guard must be 12 bytes")
-ASSERT(_bss_end <= 0x20f400, "Application leaves less than 3 KiB for stack")
+ASSERT(!DEFINED(CUBE_WATCHDOG_GUARD) || SIZEOF(.watchdog_guard) == 12, "Watchdog guard ABI must be12bytes")
+ASSERT(!(DEFINED(CUBE_WATCHDOG_GUARD) && DEFINED(CUBE_RETENTION)), "Choose lean or diagnostic retention, not both")
+ASSERT(!DEFINED(CUBE_DIAGNOSTICS) || (_ezero <= 0x20f3a4 && SIZEOF(.diag_noinit) == 80), "Diagnostic retention ABI mismatch")

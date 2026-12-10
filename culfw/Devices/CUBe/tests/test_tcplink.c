@@ -43,6 +43,11 @@ volatile uint32_t ticks;
 static unsigned long_reply,auto_ack=5,reuse_hook,nested_output_hook,ack_delay,ack_wait[3];
 static char handled[32][128],sent[3][6000],last_packet[250];
 static unsigned sent_len[3],last_packet_len,closed_calls;
+#ifdef CUBE_RADIO_DIAGNOSTICS
+#include "../../../clib/cube_diag.h"
+#include "../diagnostics_core.inc"
+static uint32_t dispatch_context,rejected_context;
+#endif
 enum { CONNECTED=1,CLOSED=2,ABORTED=4,TIMEDOUT=8,NEWDATA=16,REXMIT=32,ACKED=64,POLL=128 };
 #define uip_connected() (events&CONNECTED)
 #define uip_closed() (events&CLOSED)
@@ -99,10 +104,16 @@ rb_t TTY_Tx_Buffer,TTY_Rx_Buffer;
 uint8_t rb_get(rb_t *rb){assert(rb->nbytes);--rb->nbytes;return 'X';}
 void (*output_flush_func)(void);
 static void print_text(const char *s){
+#ifdef CUBE_RADIO_DIAGNOSTICS
+ rejected_context=cube_diag.command_context;
+#endif
  while(*s)tcp_putchar(*s++);
 }
 uint8_t callfn(char *command){
   assert(!engine_depth);assert(command_calls<32);strcpy(handled[command_calls++],command);
+#ifdef CUBE_RADIO_DIAGNOSTICS
+ dispatch_context=cube_diag.command_context;
+#endif
   if(!strcmp(command,"V"))for(unsigned i=0;i<long_reply;++i)tcp_putchar(i<4?"XXA\n"[i]:'R');
   else assert(!strcmp(command,"Zr"));
   return 1;
@@ -124,6 +135,10 @@ int main(void){
  assert(!uip_conns[1].appstate.offset);event(2,CONNECTED);event(0,CLOSED);assert(con_counter==1);event(0,TIMEDOUT);assert(con_counter==1);event(2,ABORTED);assert(!con_counter&&!(display_channel&DISPLAY_TCP));
  for(unsigned i=0;i<100;++i){event(0,CONNECTED);uip_conn=&uip_conns[0];tcplink_close(0);event(0,POLL);assert(!con_counter);}
  event(0,CONNECTED);memcpy(wire,"V\n",2);input_len=2;event(0,CLOSED|NEWDATA);assert(command_calls==1&&!con_counter);
+#ifdef CUBE_RADIO_DIAGNOSTICS
+ assert((dispatch_context&255)==CUBE_SRC_TCP && ((dispatch_context>>16)&255)==CUBE_CMD_READ);
+ assert(((dispatch_context>>8)&255)!=0 && !cube_diag.command_context && !cube_diag_tcp_id(0));
+#endif
  reset();event(0,CONNECTED);long_reply=900;input(0,"V\nZr\n",5);tcplink_task();drain();
  assert(command_calls==2&&!strcmp(handled[1],"Zr")&&sent_len[0]==900&&max_engine==1&&!periodic_calls);
  assert(sent[0][2]=='A'&&sent[0][3]=='\n');

@@ -7,6 +7,7 @@
 #include "ttydata.h"
 #include "rf_mode.h"
 #include "hw_autodetect.h"
+#include "cube_diag.h"
 #ifdef ARM
 #include <utility/trace.h>
 #else
@@ -98,12 +99,20 @@ analyze_ttydata(uint8_t channel)
 #else
       TRACE_DEBUG("TTYDATA received: %s\n\r", cmdbuf);
 #endif
-      if(!callfn(cmdbuf)) {
+      {
+#ifdef CUBE_RADIO_DIAGNOSTICS
+        uint8_t source=cube_diag_tty_source();
+        if (channel & DISPLAY_TCP) source=CUBE_SRC_TCP;
+#endif
+        uint32_t token=CUBE_COMMAND_ENTER(source,0,cmdbuf);
+        if(!callfn(cmdbuf)) {
         DS_P(PSTR("? ("));
         display_string(cmdbuf);
         DS_P(PSTR(" is unknown) Use one of"));
         callfn(0);
         DNL();
+        }
+        CUBE_COMMAND_LEAVE(token);
       }
       cmdlen = 0;
 

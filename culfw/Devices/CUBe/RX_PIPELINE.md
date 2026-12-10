@@ -63,13 +63,16 @@ send/retransmit buffers250->208 bytes. This changes packet chunking, not support
 reply length or128-byte input grammar. Real-uIP tests cover full900-byte responses,
 ACKs/retransmits/MSS and MQTT slot isolation with the smaller buffers. There are
 still64 device records, fixed Recovery/retention addresses and a3KiB stack floor.
-Pure MQTT C modules use Thumb interworking to leave flash margin;
+Pure MQTT/diagnostic C modules use Thumb interworking to leave flash margin;
 startup, interrupts, low-level SPI and radio control retain ARM code.
 
-Internal counters track valid frames, invalid framing, failed CRC, discarded
-packets, busy ACK mailboxes and queue high-watermark. Fast service performs no
-external logging; it retains capture time for protocol correctness, not a
-profiling trace.
+With `DIAGNOSTICS=1`, optional `qr` returns read-only `QR1` fields: t, frames, invalid, crc, dropped,
+ack_busy, highwater, queued, max_gap and max_wait (all8-digit hexadecimal).
+`dropped` includes queue saturation and queued frames discarded on reinit/mode
+change. Gap/wait units are8ms ticks. Gap excludes deliberately active TX stages;
+it is polling latency, not an interrupt timestamp. Counters wrap naturally.
+The lean host collector queries QR only for an advertised RX diagnostic build and
+requests details when error counters change. Existing QD1/QL2 schemas are unchanged.
 
 This does not make all other firmware work preemptible. A sufficiently long
 non-yielding task, disabled interrupts, an SPI hardware fault or prolonged RF

@@ -6,12 +6,20 @@
 #define CC1100_SFRX 0x3a
 #define CC1100_SFTX 0x3b
 #define CC1100_SRX 0x34
+#define CC1100_RXBYTES 0x3b
+#define CC1100_TXBYTES 0x3a
+#include "../../../clib/rf_moritz_diag.h"
+#include "../../../clib/cube_diag.h"
+#ifdef CUBE_RADIO_DIAGNOSTICS
+static unsigned trace_attempts;
+void cube_diag_event(uint8_t event, uint8_t a, uint16_t b) { (void)a; (void)b; if(event==6)++trace_attempts; }
+#endif
 static uint32_t ticks;
 static uint8_t state=1,busy,unstable,fail_rx;
 static unsigned int commands;
 static uint8_t sequence[8];
 static uint8_t moritz_async_busy(void){return busy;}
-static uint8_t cc1100_readReg(uint8_t reg){assert(reg==CC1100_MARCSTATE);return unstable?(uint8_t)(state^(++unstable&1)):state;}
+static uint8_t cc1100_readReg(uint8_t reg){if(reg==CC1100_RXBYTES)return 0x80;if(reg==CC1100_TXBYTES)return 0;assert(reg==CC1100_MARCSTATE);return unstable?(uint8_t)(state^(++unstable&1)):state;}
 static uint8_t ccStrobe(uint8_t command){sequence[commands++%8]=command;if(command==CC1100_SIDLE)state=1;if(command==CC1100_SRX&&!fail_rx)state=13;return 0;}
 #include "../../../clib/rf_moritz_rx.inc"
 int main(void){
@@ -30,5 +38,15 @@ int main(void){
  state=1;fail_rx=1;ticks=0xfffffff0U;moritz_rx_recover();ticks+=16;moritz_rx_recover();before=commands;
  for(int i=0;i<124;i++){++ticks;moritz_rx_recover();}assert(commands==before);
  ++ticks;moritz_rx_recover();assert(commands==before+3);
+#ifdef CUBE_RADIO_DIAGNOSTICS
+ assert(moritz_diag.attempts > 0);
+ assert(trace_attempts==moritz_diag.attempts);
+ assert(moritz_diag.returns < moritz_diag.attempts); /* Failed SRX is not recovery. */
+ assert(moritz_diag.fault_state == 1 && moritz_diag.fault_rx == 0x80);
+ before=moritz_diag.attempts;state=13;moritz_rx_recover();
+ assert(moritz_diag.attempts == before && !moritz_diag.waiting);
+ before=moritz_diag.returns;moritz_rx_recover();assert(moritz_diag.returns==before);
+ before=moritz_diag.busy;busy=1;moritz_rx_recover();assert(moritz_diag.busy==before+1);
+#endif
  puts("MAX RX IDLE recovery, healthy RX, TX/ACK guard, unstable states, FIFO errors and retry pacing OK");return 0;
 }

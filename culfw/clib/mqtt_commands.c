@@ -6,10 +6,32 @@
 #include "mqtt.h"
 #include "display.h"
 #include "max_mqtt_platform.h"
+#include "rf_moritz.h"
+#include "cube_diag.h"
+#include "cube_resilience.h"
 
 void mqtt_config_command(char *command)
 {
   const char *key = 0, *value = 0;
+#if defined(CUBE_AUTO_RECOVERY) && defined(CUBE_RADIO_DIAGNOSTICS)
+  if (!strcmp(command,"qs")) { cube_resilience_journal_status(); return; }
+  if (command[0]=='q' && command[1]=='h') { cube_resilience_journal_chunk(command); return; }
+#endif
+#if defined(CUBE_RADIO_DIAGNOSTICS) && defined(HAS_MORITZ)
+#ifdef CUBE_RX_PIPELINE
+  if (!strcmp(command,"qr")) { moritz_rx_diagnostics();return; }
+#endif
+  if (!strcmp(command, "qd")) { moritz_radio_diagnostics(); return; }
+  if (!strcmp(command, "ql")) { cube_diag_loop_snapshot(); return; }
+  if (!strcmp(command, "qx")) { cube_diag_crash_snapshot(); return; }
+  if (!strcmp(command, "qg")) { cube_diag_latch_snapshot(); return; }
+  if (command[0]=='q' && command[1]=='j' && command[2]>='0' && command[2]<='7' && !command[3]) {
+    cube_diag_frozen_snapshot((uint8_t)(command[2]-'0')); return;
+  }
+  if (command[0]=='q' && command[1]=='e' && command[2]>='0' && command[2]<='7' && !command[3]) {
+    cube_diag_event_snapshot((uint8_t)(command[2]-'0')); return;
+  }
+#endif
   if (command[1] != 'm') { max_mqtt_flash_read(command); return; }
   if (!strcmp(command, "qm") || !strcmp(command, "qmshow")) {
     const mqtt_settings_t *s = mqtt_settings_pending();

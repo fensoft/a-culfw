@@ -94,10 +94,13 @@ static uint8_t fakeWallThermostatAddr[3] = {0, 0, 0};
 static uint32_t lastSendingTicks = 0;
 #ifdef HAS_MQTT
 #include "rf_moritz_led.inc"
-
-
+#include "rf_moritz_diag.h"
+#include "cube_diag.h"
 #include "rf_moritz_async.inc"
 #include "rf_moritz_rx.inc"
+#ifdef CUBE_RADIO_DIAGNOSTICS
+#include "rf_moritz_diag.inc"
+#endif
 #endif
 
 #include "rf_moritz_ack.inc"
@@ -109,6 +112,8 @@ rf_moritz_init(void)
   moritz_rx_reset();
 #endif
 #ifdef HAS_MQTT
+  MORITZ_DIAG(++moritz_diag.inits; moritz_diag.waiting = 0);
+  CUBE_EVENT(8, 0, 0);
 #endif
 #ifdef USE_HAL
   hal_CC_GDO_init(CC_INSTANCE,INIT_MODE_IN_CS_IN);
@@ -229,6 +234,7 @@ rf_moritz_task(void)
   uint8_t enc[MAX_MORITZ_MSG];
   uint8_t rssi;
 #ifdef HAS_MQTT
+  MORITZ_DIAG(++moritz_diag.tasks; moritz_diag.task_tick = ticks);
   if (moritz_tx.stage >= 2) return; /* Do not treat ongoing TX as an RX fault. */
 #endif
 
@@ -244,6 +250,7 @@ rf_moritz_task(void)
   if(bit_is_set( CC1100_IN_PORT, CC1100_IN_PIN )) {
 #endif
 #ifdef HAS_MQTT
+    MORITZ_DIAG(++moritz_diag.high);
 #endif
     //errata #1 does not affect us, because we wait until packet is completely received
     enc[0] = cc1100_readReg( CC1100_RXFIFO ) & 0x7f; // read len
@@ -267,6 +274,7 @@ rf_moritz_task(void)
 
 #ifdef HAS_MQTT
     moritz_radio_activity();
+    MORITZ_DIAG(++moritz_diag.frames; moritz_diag.frame_tick = ticks);
 #endif
     moritz_handleAutoAck(enc);
 #ifdef HAS_MQTT

@@ -68,10 +68,38 @@ ASFLAGS += -DCUBE_RECOVERY_TRIAL
 endif
 LDFLAGS = -g -nostartfiles -Wl,--gc-sections -T"$(OUTPUT)_flash.lds"  -Xlinker -Map=$(IMAGE).map
 AUTO_RECOVERY ?= 0
+ifneq ($(origin DIAGNOSTICS),undefined)
+ifneq ($(origin RADIO_DIAGNOSTICS),undefined)
+ifneq ($(DIAGNOSTICS),$(RADIO_DIAGNOSTICS))
+$(error Conflicting DIAGNOSTICS and RADIO_DIAGNOSTICS options)
+endif
+endif
+endif
+RADIO_DIAGNOSTICS ?= 0
+DIAGNOSTICS ?= $(RADIO_DIAGNOSTICS)
+ifneq ($(words $(DIAGNOSTICS)),1)
+$(error DIAGNOSTICS must be0 or1)
+endif
+ifneq ($(filter $(DIAGNOSTICS),0 1),$(DIAGNOSTICS))
+$(error DIAGNOSTICS must be0 or1)
+endif
+INCIDENT_PAGE ?= 0xffffffff
+ifeq ($(DIAGNOSTICS),1)
+CFLAGS += -DCUBE_DIAGNOSTICS=1
+ASFLAGS += -DCUBE_DIAGNOSTICS=1
+endif
 ifeq ($(AUTO_RECOVERY),1)
 CFLAGS += -DCUBE_AUTO_RECOVERY=1
 ASFLAGS += -DCUBE_AUTO_RECOVERY=1
+ifeq ($(DIAGNOSTICS),1)
+ifeq ($(INCIDENT_PAGE),0xffffffff)
+$(error Diagnostic recovery requires an explicitly verified INCIDENT_PAGE)
+endif
+CFLAGS += -DCUBE_INCIDENT_JOURNAL -DCUBE_INCIDENT_FIRST_PAGE=$(INCIDENT_PAGE)
+LDFLAGS += -Wl,--defsym,CUBE_RETENTION=1
+else
 LDFLAGS += -Wl,--defsym,CUBE_WATCHDOG_GUARD=1
+endif
 endif
 LIBS = -Wl,--start-group -lc -lm -lgcc -lnosys -Wl,--end-group
 THUMBFLAGS = -mthumb -mthumb-interwork

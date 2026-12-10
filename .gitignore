@@ -72,6 +72,8 @@ culfw/Devices/*/build/
 /culfw/.build_number.lock
 /culfw/.build_number.tmp
 /culfw/Devices/CUBe/.build-version.h
+/culfw/Devices/CUBe/.compile-options
+/culfw/Devices/CUBe/.link-options
 /culfw/Devices/CUBe/bootloader/recovery-key.bin
 /culfw/Devices/CUBe/bootloader/recovery_key.h
 # Signing secrets belong outside the checkout; also guard accidental copies.

@@ -62,12 +62,47 @@ include ../modern-gcc.mk
 
 INC = -I. -I../.. -I../../at91lib -I../../at91lib/usb -I../../clib -I../../at91lib/avr -I../../avr-uip/uip -I../../avr-uip -I$(INCLUDEPATH)
 ASFLAGS = -g $(OPTFLAGS) -I. -I../../at91lib -D__ASSEMBLY__ -Dflash
+ifneq ($(origin DIAGNOSTICS),undefined)
+ifneq ($(origin RADIO_DIAGNOSTICS),undefined)
+ifneq ($(DIAGNOSTICS),$(RADIO_DIAGNOSTICS))
+$(error Conflicting DIAGNOSTICS and RADIO_DIAGNOSTICS options)
+endif
+endif
+endif
+RADIO_DIAGNOSTICS ?= 0
+DIAGNOSTICS ?= $(RADIO_DIAGNOSTICS)
+ifneq ($(words $(DIAGNOSTICS)),1)
+$(error DIAGNOSTICS must be0 or1)
+endif
+ifneq ($(filter $(DIAGNOSTICS),0 1),$(DIAGNOSTICS))
+$(error DIAGNOSTICS must be0 or1)
+endif
+ifeq ($(DIAGNOSTICS),1)
+CFLAGS += -DCUBE_DIAGNOSTICS=1
+ASFLAGS += -DCUBE_DIAGNOSTICS=1 -I../../clib
+endif
 LDFLAGS = -g -nostartfiles -Wl,--gc-sections -T"$(LINK)_flash.lds"  -Xlinker -Map=$(OUTPUT).map
+ifeq ($(DIAGNOSTICS),1)
+LDFLAGS += -Wl,--defsym,CUBE_DIAGNOSTICS=1
+endif
 AUTO_RECOVERY ?= 0
+INCIDENT_PAGE ?= 0xffffffff
+RECOVERY_STAGE_PAGE ?= 0xffffffff
 ifeq ($(AUTO_RECOVERY),1)
 CFLAGS += -DCUBE_AUTO_RECOVERY=1
 ASFLAGS += -DCUBE_AUTO_RECOVERY=1
+ifeq ($(DIAGNOSTICS),1)
+ifeq ($(INCIDENT_PAGE),0xffffffff)
+$(error Diagnostic recovery requires an explicitly verified INCIDENT_PAGE)
+endif
+ifeq ($(RECOVERY_STAGE_PAGE),0xffffffff)
+$(error Diagnostic recovery requires the matching RECOVERY_STAGE_PAGE)
+endif
+CFLAGS += -DCUBE_INCIDENT_JOURNAL -DCUBE_INCIDENT_FIRST_PAGE=$(INCIDENT_PAGE) -DREC_STAGE_FIRST_PAGE=$(RECOVERY_STAGE_PAGE)
+LDFLAGS += -Wl,--defsym,CUBE_RETENTION=1
+else
 LDFLAGS += -Wl,--defsym,CUBE_WATCHDOG_GUARD=1
+endif
 endif
 LIBS = -lc -lm
 THUMBFLAGS = -mthumb -mthumb-interwork
@@ -112,6 +147,24 @@ $(eval $(call expand_dir,))
 
 OBJS := $(patsubst %.S,%.o,$(ALLSRCS:%.c=%.o)) $(ALLTHUMBSRCS:.c=.thumb.o)
 
+# Rebuild C and assembly together when a profile changes, even for direct targets.
+BUILD_CONFIG := $(MAKEFILE_LIST)
+COMPILE_STAMP = .compile-options
+LINK_STAMP = .link-options
+.DEFAULT_GOAL := all
+.PHONY: FORCE_BUILD_OPTIONS
+define record_build_options
+	@signature='$(subst ','"'"',$(1))'; old=; \
+	if test -f "$@"; then IFS= read -r old < "$@"; fi; \
+	if test "$$signature" != "$$old"; then printf '%s\n' "$$signature" > "$@"; fi
+endef
+FORCE_BUILD_OPTIONS:
+$(COMPILE_STAMP): FORCE_BUILD_OPTIONS
+	$(call record_build_options,$(COMPILE) $(ASFLAGS) $(THUMBFLAGS) $(BUILD_CONFIG))
+$(LINK_STAMP): FORCE_BUILD_OPTIONS
+	$(call record_build_options,$(LD) $(OPTFLAGS) $(LIBS) $(LDFLAGS) $(OBJS) $(BUILD_CONFIG))
+$(OBJS): $(BUILD_CONFIG) $(COMPILE_STAMP)
+
 .PHONY: FORCE_BUILD_METADATA
 .build-version.h: FORCE_BUILD_METADATA ../../scripts/build_metadata.py ../../version.h
 	"$(PYTHON)" ../../scripts/build_metadata.py --project-dir ../.. --output-header $@
@@ -146,9 +199,9 @@ all: clean-shared-objs
 %.hex: %.elf
 	$(OC) -O ihex $< $@
 
-$(OUTPUT).elf: $(OBJS)
-	$(LD)  -L$(LIBPATH) $(OPTFLAGS) -o $@  $^ $(LIBS) $(LDFLAGS)
-	$(SIZE) $^ $(OUTPUT).elf
+$(OUTPUT).elf: $(OBJS) $(LINK_STAMP)
+	$(LD)  -L$(LIBPATH) $(OPTFLAGS) -o $@ $(OBJS) $(LIBS) $(LDFLAGS)
+	$(SIZE) $(OBJS) $(OUTPUT).elf
 	
 %.o: %.S
 	$(CC) $(ASFLAGS) -c -o $@ $<

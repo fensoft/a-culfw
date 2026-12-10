@@ -26,6 +26,7 @@ static void moritz_async_finish(uint8_t success)
   moritz_async_running=1;
 #endif
   uint8_t owner = moritz_tx.owner;
+  CUBE_EVENT(5, success, moritz_tx.stage);
   moritz_tx.stage = 0;
   if (success) moritz_radio_activity();
   if (!success) {
@@ -73,6 +74,7 @@ static uint8_t moritz_async_submit(const uint8_t *data, uint8_t preamble, uint8_
   memcpy(moritz_tx.data, data, data[0] + 1);
   moritz_tx.preamble = preamble; moritz_tx.owner = owner;
   moritz_tx.stage = 1; moritz_tx.ready = moritz_tx.since = ticks;
+  CUBE_EVENT(3, owner, ((uint16_t)data[3] << 8) | data[1]);
   return 1;
 }
 
@@ -101,6 +103,7 @@ void moritz_async_task(void)
   if (!moritz_tx.stage && moritz_ack_pending && (int32_t)(ticks - moritz_ack_ready) >= 0) {
     memcpy(moritz_tx.data, moritz_ack, sizeof(moritz_ack)); moritz_ack_pending = 0;
     moritz_tx.preamble = moritz_tx.owner = 0; moritz_tx.stage = 1; moritz_tx.ready = moritz_tx.since = ticks;
+    CUBE_EVENT(3, 0, ((uint16_t)moritz_tx.data[3] << 8) | moritz_tx.data[1]);
   }
   if (!moritz_tx.stage) return;
   length = moritz_tx.data[0] + 1;
@@ -119,6 +122,7 @@ void moritz_async_task(void)
     /* One strobe, then poll calibration/CCA completion on later main loops. */
     ccStrobe(CC1100_SIDLE); ccStrobe(CC1100_STX);
     moritz_tx.stage = 2; moritz_tx.since = ticks;
+    CUBE_EVENT(4, 2, 0);
     return;
   }
   state = cc1100_readReg(CC1100_MARCSTATE);
@@ -135,6 +139,7 @@ void moritz_async_task(void)
     credit_10ms -= (moritz_tx.preamble ? 100 : 0) + length * 8 / 10;
 #endif
     moritz_tx.stage = 3; moritz_tx.since = ticks;
+    CUBE_EVENT(4, 3, state);
   }
   if (moritz_tx.stage == 3) {
     if (state != MARCSTATE_TX) { moritz_async_finish(0); return; }
@@ -144,6 +149,7 @@ void moritz_async_task(void)
     for (i = 0; i < length; ++i) cc1100_sendbyte(moritz_tx.data[i]);
     CC1100_DEASSERT;
     moritz_tx.stage = 4; moritz_tx.since = ticks;
+    CUBE_EVENT(4, 4, state);
     return;
   }
   if (moritz_tx.stage == 4) {

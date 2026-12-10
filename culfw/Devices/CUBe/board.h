@@ -1,5 +1,6 @@
 #ifndef BOARD_H 
 #define BOARD_H
+#include "../../clib/cube_diagnostics_config.h"
 
 #define _BV(a) (1<<(a))
 #define bit_is_set(sfr, bit) ((sfr) & _BV(bit))

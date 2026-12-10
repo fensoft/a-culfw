@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "../../../clib/cube_diag.h"
 #define MAX_MORITZ_MSG 30
 #define CC1100_SIDLE 0x36
 #define CC1100_SFTX 0x3b

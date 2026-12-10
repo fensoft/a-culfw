@@ -14,6 +14,7 @@
 #include "uip.h"
 #include "uip_arp.h"            // uip_arp_out;
 #include "version.h"
+#include "cube_diag.h"
 #ifdef HAS_MQTT
 #include "mqtt.h"
 #include "multi_CC.h"
@@ -25,8 +26,12 @@
 #define STATE_CLOSED 0
 #define STATE_OPEN   1
 #define STATE_CLOSE  2
+#ifdef CUBE_RADIO_DIAGNOSTICS
+typedef char cube_diag_slots_check[(UIP_CONF_MAX_CONNECTIONS<=CUBE_DIAG_TCP_SLOTS) ? 1 : -1];
+#endif
 
 static void senddata(u8_t rexmit);
+static void closed(void);
 uint16_t tcplink_port;
 int con_counter;
 
@@ -52,6 +57,12 @@ tcp_putchar(char data)
       continue;
 #endif
     s = &(uip_conns[c].appstate);
+#ifdef HAS_MQTT
+    /* A disconnected monitor must not keep filling dead TCP slots or run
+     * uIP timers while the MAX bridge is servicing live radio traffic. */
+    if(s->state != STATE_OPEN)
+      continue;
+#endif
     if(s->offset < sizeof(s->buffer))
       s->buffer[s->offset++] = data;
 
@@ -71,6 +82,7 @@ tcp_putchar(char data)
 void
 tcplink_close(char *unused)
 {
+  (void)unused;
   struct tcplink_state *s = (struct tcplink_state *)&(uip_conn->appstate);
 
   s->state = STATE_CLOSE;
@@ -142,6 +154,15 @@ closed(void)
 {
   struct tcplink_state *s = (struct tcplink_state *)&(uip_conn->appstate);
 
+#ifdef HAS_MQTT
+#ifdef CUBE_RADIO_DIAGNOSTICS
+  if(s->state != STATE_CLOSED) CUBE_TCP_CLOSE((uint8_t)(uip_conn-uip_conns));
+#endif
+  if(s->state != STATE_CLOSED && con_counter > 0) {
+    if(--con_counter == 0)
+      display_channel &= ~DISPLAY_TCP;
+  }
+#endif
   s->offset = 0;
   s->offsetlast = 0;
   s->state  = STATE_CLOSED;
@@ -155,6 +176,9 @@ newdata(void)
   struct tcplink_state *state = &uip_conn->appstate;
   uint16_t length = uip_datalen();
   const uint8_t *data = uip_appdata;
+#ifdef CUBE_RADIO_DIAGNOSTICS
+  uint8_t diag_slot=(uint8_t)(uip_conn-uip_conns);
+#endif
   output_flush_func = tcpsend;
   while (length--) {
     int result = cul_input_feed(&state->input, *data++);
@@ -164,8 +188,12 @@ newdata(void)
 #ifdef HAS_MULTI_CC
       CC1101.instance = 0;
 #endif
+      uint32_t token=CUBE_TCP_COMMAND(diag_slot,result < 0 ? "?" : state->input.line);
       if (result < 0) DS_P(PSTR("? Invalid or oversized command\r\n"));
-      else if (!callfn(state->input.line)) DS_P(PSTR("? Unknown command\r\n"));
+      else {
+        if (!callfn(state->input.line)) DS_P(PSTR("? Unknown command\r\n"));
+      }
+      CUBE_COMMAND_LEAVE(token);
       memset(state->input.line, 0, sizeof(state->input.line));
       display_channel = previous;
     }
@@ -207,6 +235,7 @@ tcplink_appcall(void)
 #endif
     s->offset = 0;
     s->state = STATE_OPEN;
+    CUBE_TCP_OPEN((uint8_t)(uip_conn-uip_conns));
     if(con_counter++ == 0)
       display_channel |= DISPLAY_TCP;
     
@@ -217,17 +246,29 @@ tcplink_appcall(void)
   }
 
   if(s->state == STATE_CLOSE) {
+#ifdef HAS_MQTT
+    closed();
+    uip_close();
+#else
     s->state = STATE_OPEN;
     uip_close();
     if(--con_counter == 0)
     	display_channel &= ~DISPLAY_TCP;
+#endif
     return;
   }
 
   if(uip_closed() ||
     uip_aborted() ||
     uip_timedout()) {
+#ifdef HAS_MQTT
+      /* uIP can deliver the final command bytes together with TCP FIN. */
+      if(uip_newdata()) newdata();
+#endif
       closed();
+#ifdef HAS_MQTT
+      return;
+#endif
   }
   
 // if(uip_acked()) {
