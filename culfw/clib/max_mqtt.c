@@ -16,7 +16,7 @@
 #include "../version.h"
 
 #define MAX_MQTT_VERSION VERSION
-#define MAX_MQTT_PROTOCOL "maxcube2ha-mqtt-13"
+#define MAX_MQTT_PROTOCOL "maxcube2ha-mqtt-14"
 
 #define PREFIX MQTT_TOPIC_PREFIX
 #define DISCOVERY MQTT_DISCOVERY_PREFIX
@@ -34,23 +34,31 @@ typedef struct {
 } peer_t;
 typedef struct {
   uint32_t address, last_tick, last_seen, last_destination, last_sync;
+  uint32_t temperature_sequence, temperature_sample_tick;
+  uint32_t confirmation_tick;
+  uint8_t temperature_counter, temperature_type;
   uint16_t actual, sequence;
-  uint8_t kind, group, target, mode, flags, valve, actual_known, valve_known;
-  uint8_t discovery, dirty, meta_dirty, registry_dirty, seen, available, availability_dirty;
-  uint8_t state_known, config_known, config_pending, temps[7], sync_due, registry_loaded;
-  uint8_t registry_name_edited;
+  uint8_t kind, group, target, mode, flags, valve;
+  uint8_t discovery, config_known, temps[7];
+  /* Runtime booleans only. Persisted raw validation bytes stay full-width.
+   * Packing pays for temperature evidence without taking stack reserve. */
+  uint8_t actual_known:1, valve_known:1, dirty:1, meta_dirty:1,
+          registry_dirty:1, seen:1, available:1, availability_dirty:1;
+  uint8_t state_known:1, config_pending:1, sync_due:1, registry_loaded:1,
+          registry_name_edited:1, battery_known:1, confirmation_pending:1, boost_saved:1;
+  uint8_t event_pending:1, reset_cleanup:1;
   uint8_t week_known, week_pending, week_day, week_parts, week_failed, week_publish;
   uint8_t week[7][PROFILE_BYTES], pending_week[PROFILE_BYTES], profile_status[7];
-  uint8_t command_state, battery_known, group_source;
-  uint8_t confirmation_pending, confirmation_value, confirmation_counter;
+  uint8_t command_state, group_source;
+  uint8_t confirmation_value, confirmation_counter;
   char name[32], command[24];
   peer_t peers[PEER_COUNT];
   uint8_t valve_config[4], valve_config_known, valve_pending;
   uint8_t display_mode, display_pending, device_type, firmware;
   char serial[11];
-  uint8_t until[3], before_boost_mode, before_boost_target, boost_saved;
-  uint8_t button_value, button_sequence, event_pending, last_counter, last_type;
-  uint8_t forget_step, reset_cleanup;
+  uint8_t until[3], before_boost_mode, before_boost_target;
+  uint8_t button_value, button_sequence, last_counter, last_type;
+  uint8_t forget_step;
   uint32_t last_controller;
   int rssi;
 } device_t;
@@ -72,6 +80,7 @@ static uint8_t hide_week_profiles = 1, hide_advanced_settings = 1, hide_device_s
 static uint8_t options_loaded, options_dirty;
 static uint8_t bridge_discovery, bridge_info_dirty;
 static uint32_t bridge_info_tick, received_frames;
+static uint32_t receive_tick;
 
 static void command_status(device_t *d, uint8_t state);
 static void begin_command(device_t *d, const char *label);
@@ -200,12 +209,29 @@ void max_mqtt_connected(void)
   }
 }
 
+static void temperature_observed(device_t *d, const uint8_t *p)
+{
+  /* RF retries are not independent measurements. A bounded window also lets a
+   * restarted thermostat reuse its counter without permanently losing data. */
+  if (d->temperature_sequence && d->temperature_counter == p[1] &&
+      d->temperature_type == p[3] &&
+      (uint32_t)(receive_tick - d->temperature_sample_tick) < 125UL * 10) return;
+  if (!++d->temperature_sequence) ++d->temperature_sequence;
+  d->temperature_sample_tick = receive_tick;
+  d->temperature_counter = p[1]; d->temperature_type = p[3];
+}
+
 void max_mqtt_receive(const uint8_t *p, uint8_t rssi)
+{
+  max_mqtt_receive_at(p,rssi,ticks);
+}
+void max_mqtt_receive_at(const uint8_t *p,uint8_t rssi,uint32_t captured)
 {
   uint8_t type, kind, len;
   uint32_t src, dest;
   device_t *d;
   const uint8_t *data;
+  receive_tick=captured;
   if (gateway_identity.pending || p[0] < 10 || p[0] >= MAX_MORITZ_MSG) return;
   type = p[3]; src = address(p + 4); dest = address(p + 7);
   if (!src || src == GATEWAY) return;
@@ -215,11 +241,11 @@ void max_mqtt_receive(const uint8_t *p, uint8_t rssi)
   observe_command(p); /* Only existing destination devices are affected. */
   if (filter_enabled && !d && dest != GATEWAY && !(type == 0 && pairing)) return;
   data = p + 11; len = p[0] - 10;
-  if (type == 0 && pairing && len >= 13 && (uint32_t)(ticks - pair_started) < 125UL * 60) {
+  if (type == 0 && pairing && len >= 13 && (uint32_t)(receive_tick - pair_started) < 125UL * 60) {
     if (!radio_count) queue_command(src, 0, 1, 0);
   }
   if (type == 2 && len && radio_count && dest == GATEWAY &&
-      src == address(radio[radio_head].data + 7)) {
+      src == address(radio[radio_head].data + 7) && (int32_t)(receive_tick-radio[radio_head].sent)>=0) {
     radio_t *r = &radio[radio_head];
     if (r->wake_sent && p[1] == r->wake_counter) {
       r->wake_sent = r->wake = 0; r->attempts = 0;
@@ -265,7 +291,9 @@ void max_mqtt_receive(const uint8_t *p, uint8_t rssi)
     if (data[0] & 63) d->target = data[0] & 63;
   } else if (type == 0x42) {
     d->target = data[0] & 127;
-    if (data[1] >= 10) { d->actual = data[1]; d->actual_known = 1; }
+    if (data[1] >= 10) {
+      d->actual = data[1]; d->actual_known = 1; temperature_observed(d, p);
+    }
   } else {
     uint8_t mode = data[0] & 3;
     if (mode == 3 && d->mode != 3) {
@@ -276,13 +304,16 @@ void max_mqtt_receive(const uint8_t *p, uint8_t rssi)
     if (d->kind == 1 && data[1] <= 100) { d->valve = data[1]; d->valve_known = 1; }
     if (d->mode != 2 && len >= 5) {
       uint16_t measured = ((data[3] & 1) << 8) | data[4];
-      if (measured >= 10) { d->actual = measured; d->actual_known = 1; }
+      if (measured >= 10) {
+        d->actual = measured; d->actual_known = 1; temperature_observed(d, p);
+      }
     }
   }
   advanced_receive(d, p);
   /* Reported state, not the requested value or a bare ACK, confirms a command.
    * The pending value is installed only after the current sequence was sent. */
-  if (d->confirmation_pending && (type == 0x60 || type == 0x70 ||
+  if (d->confirmation_pending && (int32_t)(receive_tick-d->confirmation_tick)>=0 &&
+      (type == 0x60 || type == 0x70 ||
       (type == 2 && p[1] == d->confirmation_counter && dest == GATEWAY)) &&
       d->mode == (d->confirmation_value >> 6) &&
       (!(d->confirmation_value & 63) || (data[2] & 127) == (d->confirmation_value & 63))) {
@@ -478,7 +509,8 @@ static uint8_t publish_state(device_t *d)
   if (!d->state_known) {
     strcpy(json, "{\"temperature\":null,\"current_temperature\":null,\"mode\":null,"
         "\"hvac_mode\":null,\"preset_mode\":null,\"valve_position\":null,\"window\":null,"
-        "\"button\":null,\"battery\":null,\"rf_error\":null,\"rssi\":null}");
+        "\"button\":null,\"battery\":null,\"rf_error\":null,\"rssi\":null,"
+        "\"temperature_sequence\":null,\"temperature_sample_tick\":null,\"temperature_age_seconds\":null}");
     return mqtt_publish(topic, json);
   }
   if (d->kind == 4) {
@@ -497,6 +529,14 @@ static uint8_t publish_state(device_t *d)
         d->mode == 3 ? "boost" : d->target == 61 ? "On" : d->config_known && d->target == d->temps[1] ? "eco" :
         d->config_known && d->target == d->temps[0] ? "comfort" :
         d->config_known && d->target == d->temps[5] ? "Window Open" : "none", valve);
+  }
+  if (d->actual_known && d->temperature_sequence) {
+    snprintf(json + strlen(json), sizeof(json) - strlen(json),
+        "\"temperature_sequence\":%u,\"temperature_sample_tick\":%u,\"temperature_age_seconds\":%u,",
+        (unsigned int)d->temperature_sequence, (unsigned int)d->temperature_sample_tick,
+        (unsigned int)((uint32_t)(ticks - d->temperature_sample_tick) / 125));
+  } else {
+    strcat(json, "\"temperature_sequence\":null,\"temperature_sample_tick\":null,\"temperature_age_seconds\":null,");
   }
   snprintf(json + strlen(json), sizeof(json) - strlen(json),
       "\"battery\":%s,\"rf_error\":%s,\"rssi\":%d}",
@@ -518,6 +558,7 @@ void max_mqtt_transmitted(uint8_t success)
     if (d->command_state != 15) command_status(d, 2);
     if (r->setpoint && d->command_state != 15) {
       d->confirmation_pending = 1; d->confirmation_value = r->data[11];
+      d->confirmation_tick=ticks;
       d->confirmation_counter = r->data[1];
     }
   }
@@ -626,6 +667,9 @@ static void device_identity_task(void)
 }
 void max_mqtt_task(void)
 {
+#ifdef CUBE_RX_PIPELINE
+  if(moritz_rx_pending())return; /* Consume received ACKs before TX retries. */
+#endif
   uint8_t i;
   if (gateway_identity.pending) {
     max_mqtt_identity(&gateway_identity);

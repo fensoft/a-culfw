@@ -66,7 +66,8 @@ static void extended_receive(device_t *d, const uint8_t *p)
 {
   uint32_t dest = address(p + 7);
   peer_t *link;
-  d->seen = 1; d->last_tick = ticks; d->last_seen = max_mqtt_now();
+  uint32_t now=max_mqtt_now(),age=(uint32_t)(ticks-receive_tick)/125;
+  d->seen = 1; d->last_tick = receive_tick; d->last_seen = now>age?now-age:0;
   d->last_destination = dest; d->meta_dirty = 1;
   if (p[3] != 2 && p[10]) learn_group(d, p[10], 1);
   if (!d->available) { d->available = 1; d->availability_dirty = 1; }

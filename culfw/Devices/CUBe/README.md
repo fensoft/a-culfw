@@ -72,3 +72,6 @@ and `qmpass` without values. `qmsave` applies and persists the settings; `qmshow
 shows the pending configuration without revealing credentials.
 
 See [MQTT.md](MQTT.md) for more options.
+
+Single-radio MQTT builds use the bounded two-stage [MAX RX pipeline](RX_PIPELINE.md),
+including packet-length validation, priority ACK handling and explicit packet rejection.

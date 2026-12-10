@@ -1,4 +1,10 @@
 #include <assert.h>
+#include <stdint.h>
+#ifdef TEST_RX_PIPELINE
+#define CUBE_RX_PIPELINE 1
+static uint8_t test_rx_pending;
+uint8_t moritz_rx_pending(void) { return test_rx_pending; }
+#endif
 #include <stdio.h>
 #include <string.h>
 static char *checked_json_concat(char *destination, const char *source, const char *file, int line);
@@ -82,10 +88,11 @@ uint8_t moritz_mqtt_send(const uint8_t *p, uint8_t preamble)
   for (i=0;i<=p[0];++i) { last_command[2+i*2]=hex[p[i]>>4]; last_command[3+i*2]=hex[p[i]&15]; }
   last_command[2+i*2]=0; ++transmissions; max_mqtt_transmitted(1); return 1;
 }
+static uint8_t frame_number = 7;
 static void frame(uint8_t type, uint32_t src, const uint8_t *data, uint8_t len)
 {
   uint8_t p[30]={0};
-  p[0]=10+len; p[1]=7; p[3]=type;
+  p[0]=10+len; p[1]=frame_number; p[3]=type;
   p[4]=src>>16; p[5]=src>>8; p[6]=src;
   p[7]=GATEWAY>>16; p[8]=(GATEWAY>>8)&255; p[9]=GATEWAY&255;
   p[10]=3; memcpy(p+11,data,len); max_mqtt_receive(p,180);
@@ -96,6 +103,48 @@ static void complete_head(uint8_t result)
   assert(radio_count);
   command_complete(&radio[radio_head],result);
   radio_head=(radio_head+1)%RADIO_QUEUE; --radio_count;
+}
+static void temperature_measurement_tests(void)
+{
+  uint8_t wall[] = {1,0,40,0,200};
+  device_t *d;
+  assert(sizeof(device_t) <= 428); /* pre-marker RAM footprint, no stack budget loss */
+  memset(devices,0,sizeof(devices)); count=cursor=radio_count=radio_head=0;
+  ticks=1250; frame_number=7;
+  frame(0x70,0x112233,wall,5); d=find(0x112233);
+  publish_state(d);
+  assert(strstr(published_payload,"\"temperature_sequence\":1"));
+  assert(strstr(published_payload,"\"temperature_sample_tick\":1250"));
+  assert(strstr(published_payload,"\"temperature_age_seconds\":0"));
+  ticks+=125; frame(0x70,0x112233,wall,5); /* same RF retry */
+  publish_state(d);
+  assert(strstr(published_payload,"\"temperature_sequence\":1"));
+  assert(strstr(published_payload,"\"temperature_age_seconds\":1"));
+  ticks=23750; ++frame_number; frame(0x70,0x112233,wall,5);
+  publish_state(d); /* identical value, independent RF measurement */
+  assert(strstr(published_payload,"\"current_temperature\":20.0"));
+  assert(strstr(published_payload,"\"temperature_sequence\":2"));
+  assert(strstr(published_payload,"\"temperature_sample_tick\":23750"));
+  ticks+=625; frame(0x40,0x112233,(const uint8_t[]){40},1);
+  frame(0x70,0x112233,wall,3); /* status without temperature */
+  max_mqtt_connected(); publish_state(d);
+  assert(strstr(published_payload,"\"temperature_sequence\":2"));
+  assert(strstr(published_payload,"\"temperature_age_seconds\":5"));
+  ++frame_number; frame(2,0x112233,(const uint8_t[]){0},1);
+  publish_state(d); /* bare ACK is not a measurement */
+  assert(strstr(published_payload,"\"temperature_sequence\":2"));
+  ++frame_number; frame(2,0x112233,(const uint8_t[]){0,1,0,40,0,200},6);
+  publish_state(d);
+  assert(strstr(published_payload,"\"temperature_sequence\":3"));
+  ++frame_number; frame(0x42,0x112233,(const uint8_t[]){40,200},2);
+  publish_state(d);
+  assert(strstr(published_payload,"\"temperature_sequence\":4"));
+  ticks=0xffffff80UL; ++frame_number; frame(0x70,0x112233,wall,5);
+  ticks+=250; publish_state(d); /* tick wrap preserves bounded age */
+  assert(strstr(published_payload,"\"temperature_age_seconds\":2"));
+  d->actual_known=0; publish_state(d);
+  assert(strstr(published_payload,"\"temperature_sequence\":null"));
+  frame_number=7;
 }
 static void advanced_tests(void)
 {
@@ -193,7 +242,7 @@ static void advanced_tests(void)
     assert(strstr(json,"\"serial_number\":\"NKF0015744\""));
     assert(strstr(json,"\"clock_synchronized\":false") && !strstr(json,"password"));
     assert(strstr(json,"\"firmware\":\"" VERSION "\""));
-    assert(strstr(json,"\"firmware_protocol\":\"maxcube2ha-mqtt-13\""));
+    assert(strstr(json,"\"firmware_protocol\":\"maxcube2ha-mqtt-14\""));
     printf("max/bridge/info\t%s\n",json);
     bridge_info_dirty=1; busy=1; bridge_step(); assert(bridge_info_dirty);
     busy=0; bridge_step(); assert(!bridge_info_dirty);
@@ -399,6 +448,31 @@ int main(void)
   group_partner_tests();
   time_sync_backpressure_tests();
   roadmap_tests();
+  temperature_measurement_tests();
+  {
+    uint8_t delayed[16]={15,1,0,0x60,0x0f,0xed,0xcb,0,0,0,0,0,42,43,0,215};
+    filter_enabled=0;ticks=1000;utc_clock=100000;
+    max_mqtt_receive_at(delayed,128,500);
+    device_t *rx=find(0x0fedcb);assert(rx && rx->last_tick==500);
+    assert(rx->last_seen==99996 && rx->temperature_sample_tick==500);
+    ticks=1125;delayed[1]=2;max_mqtt_receive(delayed,128);
+    assert(rx->last_tick==1125 && rx->temperature_sample_tick==1125);
+    memset(radio,0,sizeof(radio));radio_head=0;radio_count=1;radio_transmitting=1;
+    begin_command(rx,"setpoint");radio[0].report=radio[0].setpoint=1;
+    radio[0].sequence=rx->sequence;radio[0].data[0]=11;radio[0].data[3]=0x40;
+    radio[0].data[7]=0x0f;radio[0].data[8]=0xed;radio[0].data[9]=0xcb;radio[0].data[11]=43;
+    ticks=2000;
+#ifdef TEST_RX_PIPELINE
+    radio[0].sent=100;radio[0].created=100;radio[0].attempts=3;
+    radio_transmitting=0;test_rx_pending=1;max_mqtt_task();assert(radio_count==1);
+    test_rx_pending=0;radio_transmitting=1;
+#endif
+    max_mqtt_transmitted(1);assert(rx->confirmation_pending);
+    max_mqtt_receive_at(delayed,128,1999);
+    assert(rx->confirmation_pending && rx->command_state!=15);
+    max_mqtt_receive_at(delayed,128,2000);
+    assert(!rx->confirmation_pending && rx->command_state==15);
+  }
   puts("bridge OK");
   return 0;
 }

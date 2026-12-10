@@ -540,6 +540,9 @@ int main(void)
 
   // Main loop
   while (1) {
+#ifdef CUBE_RX_PIPELINE
+    moritz_rx_service();moritz_rx_process();
+#endif
 
 #ifdef HAS_USB
     CDC_Task();
@@ -591,6 +594,9 @@ int main(void)
     #endif
     #ifdef HAS_ETHERNET
       Ethernet_Task();
+#ifdef CUBE_RX_PIPELINE
+      moritz_rx_service();moritz_rx_process();
+#endif
     #endif
     #ifdef HAS_MQTT
       max_mqtt_task();

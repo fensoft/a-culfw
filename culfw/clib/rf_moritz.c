@@ -1,5 +1,6 @@
 #include <avr/io.h>                     // for _BV, bit_is_set
 #include <stdint.h>                     // for uint8_t, uint32_t
+#include <string.h>
 
 #include "board.h"                      // for CC1100_CS_DDR, etc
 #include "led.h"                        // for SET_BIT
@@ -49,7 +50,7 @@ uint8_t moritz_on = 0;
  *
  * One message with 12 payload bytes takes (4 byte preamble + 4 byte sync + 12 byte payload) / 1kbit/s = 160 ms.
  */
-const uint8_t PROGMEM MORITZ_CFG[60] = {
+const uint8_t PROGMEM MORITZ_CFG[] = {
 //     0x00, 0x08,
      0x00, 0x07, //IOCFG2: GDO2_CFG=7: Asserts when a packet has been received with CRC OK. De-asserts when the first byte is read from the RX FIFO
      0x02, 0x46, //IOCFG0
@@ -74,6 +75,9 @@ const uint8_t PROGMEM MORITZ_CFG[60] = {
      0x0E, 0x65, //FREQ1
      0x0F, 0x6A, //FREQ0
      0x07, 0x0C, //PKTCTRL1
+#ifdef CUBE_RX_PIPELINE
+     0x06, MAX_MORITZ_MSG-1, //PKTLEN: supported payload, fits CRC/status FIFO
+#endif
      0x16, 0x07, //MCSM2 RX_TIME = 7 (Timeout for sync word search in RX for both WOR mode and normal RX operation = Until end of packet) RX_TIME_QUAL=0 (check if sync word is found)
      0x20, 0xF8, //WORCTRL, WOR_RES=00 (1.8-1.9 sec) EVENT1=7 (48, i.e. 1.333 – 1.385 ms)
      0x1E, 0x87, //WOREVT1 EVENT0[high]
@@ -90,13 +94,22 @@ static uint8_t fakeWallThermostatAddr[3] = {0, 0, 0};
 static uint32_t lastSendingTicks = 0;
 #ifdef HAS_MQTT
 #include "rf_moritz_led.inc"
+
+
 #include "rf_moritz_async.inc"
 #include "rf_moritz_rx.inc"
 #endif
 
+#include "rf_moritz_ack.inc"
+
 void
 rf_moritz_init(void)
 {
+#ifdef CUBE_RX_PIPELINE
+  moritz_rx_reset();
+#endif
+#ifdef HAS_MQTT
+#endif
 #ifdef USE_HAL
   hal_CC_GDO_init(CC_INSTANCE,INIT_MODE_IN_CS_IN);
   hal_enable_CC_GDOin_int(CC_INSTANCE,FALSE); // disable INT - we'll poll...
@@ -116,7 +129,7 @@ rf_moritz_init(void)
   my_delay_us(100);
 
   // load configuration
-  for (uint8_t i = 0; i<60; i += 2) {
+  for (uint8_t i = 0; i<sizeof(MORITZ_CFG); i += 2) {
     if (pgm_read_byte( &MORITZ_CFG[i] )>0x40)
       break;
 
@@ -183,9 +196,36 @@ moritz_handleAutoAck(uint8_t* enc)
   return;
 }
 
+#ifdef CUBE_RX_PIPELINE
+static uint8_t moritz_rx_gdo(void) { return hal_CC_Pin_Get(CC_INSTANCE,CC_Pin_In)!=0; }
+static void moritz_rx_print(const uint8_t *p,uint8_t rssi,uint8_t report)
+{
+  uint8_t i;
+  MULTICC_PREFIX();
+  if(report && (TX_REPORT&REP_BINTIME)) {
+    DC('z');for(i=0;i<=p[0];++i)DC(p[i]);
+  } else {
+    DC('Z');for(i=0;i<=p[0];++i)DH2(p[i]);
+    if(report && (TX_REPORT&REP_RSSI))DH2(rssi);
+    DNL();
+  }
+}
+static void moritz_rx_deliver(const uint8_t *p,uint8_t rssi,uint32_t captured,uint8_t ack)
+{
+  if(ack==1) { uint8_t packet[12];moritz_make_ack(packet,p);moritz_rx_print(packet,0,0); }
+  else if(ack==2)DS_P(PSTR("ZBUSY\r\n"));
+  max_mqtt_receive_at(p,rssi,captured);
+  moritz_rx_print(p,rssi,1);
+}
+#include "rf_moritz_pipeline.inc"
+#endif
+
 void
 rf_moritz_task(void)
 {
+#ifdef CUBE_RX_PIPELINE
+  moritz_rx_service();moritz_rx_process();
+#else
   uint8_t enc[MAX_MORITZ_MSG];
   uint8_t rssi;
 #ifdef HAS_MQTT
@@ -202,6 +242,8 @@ rf_moritz_task(void)
   if (hal_CC_Pin_Get(CC_INSTANCE,CC_Pin_In)) {
 #else
   if(bit_is_set( CC1100_IN_PORT, CC1100_IN_PIN )) {
+#endif
+#ifdef HAS_MQTT
 #endif
     //errata #1 does not affect us, because we wait until packet is completely received
     enc[0] = cc1100_readReg( CC1100_RXFIFO ) & 0x7f; // read len
@@ -258,6 +300,7 @@ rf_moritz_task(void)
     ccStrobe( CC1100_SRX   );
   }
  #endif
+#endif
 }
 
 void
@@ -404,16 +447,7 @@ void
 moritz_sendAck(uint8_t* enc)
 {
   uint8_t ackPacket[12];
-  ackPacket[0] = 11; /* len*/
-  ackPacket[1] = enc[1]; /* msgcnt */
-  ackPacket[2] = 0; /* flag */
-  ackPacket[3] = 2; /* type = Ack */
-  for(int i=0;i<3;++i) /* src = enc_dst*/
-    ackPacket[4+i] = enc[7+i];
-  for(int i=0;i<3;++i) /* dst = enc_src */
-    ackPacket[7+i] = enc[4+i];
-  ackPacket[10] = 0; /* groupid */
-  ackPacket[11] = 0; /* payload */
+  moritz_make_ack(ackPacket,enc);
 
 #ifdef HAS_MQTT
   if (moritz_ack_pending) { DS_P(PSTR("ZBUSY\r\n")); return; }

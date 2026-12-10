@@ -15,6 +15,11 @@
 #define DISPLAY_TCP 4
 #define EE_IP4_TCPLINK_PORT 0
 #define UIP_CONF_MAX_CONNECTIONS 3
+#ifdef TEST_TCP_SMALL
+#define TEST_TCP_BUFFER_SIZE 208
+#else
+#define TEST_TCP_BUFFER_SIZE 250
+#endif
 #define UIP_TIMER 1
 #define UIP_POLL_REQUEST 3
 #define HAS_ETHERNET_KEEPALIVE 1
@@ -26,7 +31,7 @@
 typedef uint8_t u8_t;
 typedef uint16_t u16_t;
 struct timer { unsigned expired; };
-struct tcplink_state { cul_input_t input;uint8_t state;struct timer tmr_keepalive;uint8_t offset;char buffer[250];uint8_t offsetlast;char bufferlast[250]; };
+struct tcplink_state { cul_input_t input;uint8_t state;struct timer tmr_keepalive;uint8_t offset;char buffer[TEST_TCP_BUFFER_SIZE];uint8_t offsetlast;char bufferlast[TEST_TCP_BUFFER_SIZE]; };
 struct uip_conn { struct tcplink_state appstate;uint16_t len,mss; };
 static struct uip_conn uip_conns[3],*uip_conn;
 static uint8_t display_channel;
@@ -131,9 +136,9 @@ int main(void){
  reset();event(0,CONNECTED);input(0,"Accept: application/sdp\r\nZr\n",28);drain();assert(!command_calls);
  reset();event(0,CONNECTED);{char s[150];memset(s,'A',149);s[149]='\n';input(0,s,sizeof(s));}drain();assert(!command_calls);
  reset();event(0,CONNECTED);event(2,CONNECTED);auto_ack=1;reuse_hook=1;
- uip_conns[2].len=250;uip_conns[2].appstate.offset=250;
+ uip_conns[2].len=TEST_TCP_BUFFER_SIZE;uip_conns[2].appstate.offset=TEST_TCP_BUFFER_SIZE;
  input(2,"Accept: application/sdp\n",24);drain();assert(uip_conns[2].appstate.state==STATE_OPEN && !(uip_conns[2].appstate.input.dropping&RX_CLOSE));
- reset();event(0,CONNECTED);uip_conns[0].appstate.offset=250;
+ reset();event(0,CONNECTED);uip_conns[0].appstate.offset=TEST_TCP_BUFFER_SIZE;
  {unsigned calls=poll_calls;struct uip_conn *saved=uip_conn;uint8_t token=tcplink_uip_enter();tcp_putchar('N');tcplink_uip_leave(token);assert(poll_calls==calls && uip_conn==saved);}
  reset();event(0,CONNECTED);long_reply=5500;ack_delay=50;input(0,"V\n",2);drain();assert(ticks<900 && sent_len[0]<5500 && !con_counter);
  reset();event(0,CONNECTED);input(0,"Z",1);assert(!command_calls);input(0,"r\r",2);assert(command_calls==1&&!strcmp(handled[0],"Zr"));input(0,"\n",1);assert(command_calls==1);

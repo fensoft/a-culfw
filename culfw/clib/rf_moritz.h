@@ -4,6 +4,12 @@
 #include <stdint.h>                     // for uint8_t
 
 #define MAX_MORITZ_MSG 30
+#ifdef CUBE_RX_PIPELINE
+void moritz_rx_service(void);
+void moritz_rx_process(void);
+void moritz_rx_reset(void);
+uint8_t moritz_rx_pending(void);
+#endif
 
 extern uint8_t moritz_on;
 

@@ -302,12 +302,12 @@ static void observed_profile(device_t *d, const observed_command_t *o)
     memset(profile, 0, sizeof(*profile));
     profile->owner = d->address; profile->controller = o->controller; profile->day = day;
   }
-  if ((uint32_t)(ticks - profile->tick) > 125UL * 30 || !part) profile->parts = 0;
+  if ((uint32_t)(receive_tick - profile->tick) > 125UL * 30 || !part) profile->parts = 0;
   if (!part) {
     for (i = 0; i < 13; ++i) { profile->data[i * 2] = 0x45; profile->data[i * 2 + 1] = 0x20; }
   }
   memcpy(profile->data + (part ? 14 : 0), o->data + 1, part ? 12 : 14);
-  profile->parts |= 1 << part; profile->tick = ticks;
+  profile->parts |= 1 << part; profile->tick = receive_tick;
   if ((profile->parts == 3 || (!part && (((unsigned int)profile->data[12] << 8 | profile->data[13]) & 511) == 288)) && valid_profile(profile->data)) {
     uint8_t mask = day < 7 ? 1 << day : day == 7 ? 3 : day == 8 ? 124 : 127;
     for (i = 0; i < 7; ++i) if (mask & (1 << i)) {
@@ -326,7 +326,7 @@ static void observe_command(const uint8_t *p)
       observed_command_t *o = &observations[i];
       if (!o->used || o->owner != src || o->controller != dst || o->counter != p[1]) continue;
       d = find(src); o->used = 0;
-      if (!d || d->forget_step || (uint32_t)(ticks - o->tick) > 125UL * 15) continue;
+      if (!d || d->forget_step || (uint32_t)(receive_tick - o->tick) > 125UL * 15) continue;
       if (o->type == 0x20 || o->type == 0x21) {
         peer_t *link = peer(d, address(o->data), 0);
         if (link && link->requested && link->counter != o->counter) continue;
@@ -356,7 +356,7 @@ static void observe_command(const uint8_t *p)
       if (observations[i].owner == dst && observations[i].counter == p[1] && observations[i].controller == src) { o = &observations[i]; break; }
       if (!observations[i].used || observations[i].tick < o->tick) o = &observations[i];
     }
-    o->owner = dst; o->controller = src; o->tick = ticks; o->counter = p[1];
+    o->owner = dst; o->controller = src; o->tick = receive_tick; o->counter = p[1];
     o->type = type; o->length = len; o->used = 1; memcpy(o->data, p + 11, len);
   }
   d->last_controller = src; d->meta_dirty = 1;

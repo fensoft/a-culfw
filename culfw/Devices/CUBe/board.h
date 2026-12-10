@@ -151,6 +151,10 @@
 #if !defined(bootloader_CUBE)
 #define HAS_MQTT                1
 #define HAS_MQTT_HA             1
+#if defined(CUBE) || defined(CUBE_BL)
+#define CUBE_RX_PIPELINE        1
+#define CUL_TCP_BUFFER_SIZE     208
+#endif
 #define HAS_NTP                 1       // undef or define...1
 #endif
 

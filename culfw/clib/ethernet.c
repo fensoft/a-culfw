@@ -19,6 +19,7 @@
 #ifdef HAS_MQTT
 #include "mqtt.h"
 #include "tcplink.h"
+#include "rf_moritz.h"
 #endif
 
 #ifdef ARM
@@ -217,6 +218,10 @@ dumppkt(void)
 
 void
 Ethernet_Task(void) {
+#ifdef CUBE_RX_PIPELINE
+     /* Outside uIP and chip-select transactions, including console yields. */
+     moritz_rx_service();moritz_async_task();
+#endif
 
 #ifdef HAS_MQTT
      mqtt_task();
@@ -225,6 +230,9 @@ Ethernet_Task(void) {
      ethernet_process();
 #ifdef HAS_MQTT
      tcplink_task(); /* Command handlers run only after uIP returns. */
+#endif
+#ifdef CUBE_RX_PIPELINE
+     moritz_rx_service();
 #endif
      
      if(timer_expired(&periodic_timer)) {

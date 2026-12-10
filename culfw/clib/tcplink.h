@@ -68,9 +68,12 @@ struct tcplink_state {
   char bufferlast[VZ_MSG_SIZE];
 #else
   u8_t offset;
-  char buffer[250];
+#ifndef CUL_TCP_BUFFER_SIZE
+#define CUL_TCP_BUFFER_SIZE 250
+#endif
+  char buffer[CUL_TCP_BUFFER_SIZE];
   u8_t offsetlast;
-  char bufferlast[250];
+  char bufferlast[CUL_TCP_BUFFER_SIZE];
 #endif
 };
 

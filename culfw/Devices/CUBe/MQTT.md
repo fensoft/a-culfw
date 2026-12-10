@@ -129,7 +129,7 @@ as `v11-dev-42`. PlatformIO uses the same resolver/counter; release CI uses its
 release tag. Set `PYTHON` for Make if `python3` is not available on PATH.
 The serial `V` response, MQTT `firmware` and Home Assistant device software version
 all report this build version. MQTT `firmware_protocol` remains
-`maxcube2ha-mqtt-13` to identify protocol compatibility independently; `build`
+`maxcube2ha-mqtt-14` to identify protocol compatibility independently; `build`
 is the build identifier and `build_date` is its UTC timestamp. This does not
 change device identity, pairings or EEPROM compatibility bytes.
 
@@ -247,8 +247,26 @@ With the default prefixes and address `ABCDEF`:
 Example radiator thermostat state:
 
 ```json
-{"temperature":21.5,"current_temperature":20.8,"mode":"manual","hvac_mode":"heat","preset_mode":"none","valve_position":42,"battery":"ok","rf_error":false,"rssi":-76}
+{"temperature":21.5,"current_temperature":20.8,"mode":"manual","hvac_mode":"heat","preset_mode":"none","valve_position":42,"battery":"ok","rf_error":false,"rssi":-76,"temperature_sequence":12,"temperature_sample_tick":45000,"temperature_age_seconds":2}
 ```
+
+Protocol 14 adds temperature-specific RF evidence in the **same state payload**:
+`temperature_sequence` is a nonzero RAM-only counter, `temperature_sample_tick`
+is the 125 Hz capture tick, and `temperature_age_seconds` is the elapsed age at
+publication (unsigned tick subtraction, including wrap). They are all null until
+a valid temperature-bearing RF frame has been received, or while temperature is
+unknown. Equal temperatures advance the sequence; immediate retries with the same
+RF counter and type inside 10 seconds do not. Counter/type reuse after that retry
+window is eligible again. ACKs qualify only if they actually carry a valid measured
+temperature. Non-temperature frames, cached publications and MQTT reconnects do
+not advance the marker; cached publication age continues to increase.
+
+Consumers must reject retained messages as fresh evidence, deduplicate marker pairs
+and subtract the reported age, not timestamp every MQTT receipt as a measurement.
+Sequence/tick regression means a reboot or wrap and must break live learning
+segments. Markers do not survive MCU restarts, are not globally unique, and must
+not be used as persistent identifiers. Generic `age_seconds`/`last_seen_unix`
+describe any RF traffic and are not temperature measurement timestamps.
 
 State and discovery messages use retained QoS 0. Device-registry and presentation
 preference snapshots use retained QoS 1; they stay dirty until a matching broker
