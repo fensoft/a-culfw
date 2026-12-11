@@ -1,5 +1,16 @@
 # Firmware for the MAX! Cube
 
+## User manuals
+
+- English: [MQTT setup](https://github.com/fensoft/ha-max-cube/blob/main/README.md#connect-your-cube) · [Firmware updates](https://github.com/fensoft/ha-max-cube/blob/main/README.md#firmware-updates)
+- Français : [Configuration MQTT](https://github.com/fensoft/ha-max-cube/blob/main/docs/manual/fr.md#connect-your-cube) · [Mises à jour du micrologiciel](https://github.com/fensoft/ha-max-cube/blob/main/docs/manual/fr.md#firmware-updates)
+- Español: [Configuración MQTT](https://github.com/fensoft/ha-max-cube/blob/main/docs/manual/es.md#connect-your-cube) · [Actualizaciones del firmware](https://github.com/fensoft/ha-max-cube/blob/main/docs/manual/es.md#firmware-updates)
+- Italiano: [Configurazione MQTT](https://github.com/fensoft/ha-max-cube/blob/main/docs/manual/it.md#connect-your-cube) · [Aggiornamenti del firmware](https://github.com/fensoft/ha-max-cube/blob/main/docs/manual/it.md#firmware-updates)
+- Deutsch: [MQTT-Einrichtung](https://github.com/fensoft/ha-max-cube/blob/main/docs/manual/de.md#connect-your-cube) · [Firmware-Updates](https://github.com/fensoft/ha-max-cube/blob/main/docs/manual/de.md#firmware-updates)
+
+The remaining build, migration and protocol references are technical English
+documentation. Wire commands and payloads are language-independent.
+
 **Recovery-v3 hardware status, 2026-12-01:** production cold boot, Ethernet updating and
 USB updating passed on the physical SAM7X256 at `10.68.69.121`. Remote `B01`,
 signed Ethernet update to `net3-hw6`, USB UF2 copy and automatic application

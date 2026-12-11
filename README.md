@@ -1,5 +1,19 @@
 # a-culfw for PlatformIO
 
+## MAX! Cube user manuals
+
+Setup, dedicated MQTT accounts, everyday controls and signed firmware updates:
+
+- [English](https://github.com/fensoft/ha-max-cube/blob/main/README.md)
+- [Français](https://github.com/fensoft/ha-max-cube/blob/main/docs/manual/fr.md)
+- [Español](https://github.com/fensoft/ha-max-cube/blob/main/docs/manual/es.md)
+- [Italiano](https://github.com/fensoft/ha-max-cube/blob/main/docs/manual/it.md)
+- [Deutsch](https://github.com/fensoft/ha-max-cube/blob/main/docs/manual/de.md)
+
+The build instructions and protocol references below are developer documentation
+in English. Console commands, MQTT topics and firmware filenames are identical in
+every language; do not translate them when configuring a Cube.
+
 ## Automated builds and GitHub releases
 
 [The GitHub Actions workflow](.github/workflows/build_firmware.yml) builds on
