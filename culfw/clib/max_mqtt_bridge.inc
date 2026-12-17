@@ -97,7 +97,7 @@ static uint8_t bridge_step(void)
 #endif
   max_mqtt_network_t network;
   if (!pair_discovery && !bridge_info_dirty &&
-      (uint32_t)(ticks - bridge_info_tick) < 125UL * 30) return 0;
+      (uint32_t)(ticks - bridge_info_tick) < 125UL * 60) return 0;
   max_mqtt_network(&network);
 #ifdef HAS_MQTT_HA
   if (pair_discovery) {
@@ -129,8 +129,9 @@ static uint8_t bridge_step(void)
           sensors[index].binary ? "binary_sensor" : "sensor", key);
       snprintf(json, sizeof(json),
           "{\"name\":\"%s\",\"uniq_id\":\"max_bridge_%s\",\"avty_t\":\"" STATUS "\","
-          "\"stat_t\":\"" PREFIX "/bridge/info\",\"json_attr_t\":\"" PREFIX "/bridge/info\","
-          "\"ent_cat\":\"diagnostic\",", sensors[index].name, key);
+          "\"stat_t\":\"" PREFIX "/bridge/info\",%s"
+          "\"ent_cat\":\"diagnostic\",", sensors[index].name, key,
+          !strcmp(key, "uptime") ? "\"json_attr_t\":\"" PREFIX "/bridge/info\"," : "");
       if (sensors[index].binary) snprintf(part, sizeof(part),
           "\"val_tpl\":\"{{ 'ON' if value_json.%s else 'OFF' }}\",", key);
       else snprintf(part, sizeof(part), "\"val_tpl\":\"{{ value_json.%s }}\",", key);
@@ -147,7 +148,7 @@ static uint8_t bridge_step(void)
     return 1;
   }
 #endif
-  if (bridge_info_dirty || (uint32_t)(ticks - bridge_info_tick) >= 125UL * 30) {
+  if (bridge_info_dirty || (uint32_t)(ticks - bridge_info_tick) >= 125UL * 60) {
     bridge_info(&network);
     if (mqtt_publish(PREFIX "/bridge/info", json)) {
       bridge_info_dirty = 0; bridge_info_tick = ticks;
